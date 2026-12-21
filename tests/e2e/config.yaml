@@ -1,0 +1,39 @@
+database:
+    host: "127.0.0.1:$db_port"
+    name: icat
+    user: analyst
+    password: "$password"
+
+timezone: UTC
+CDS:
+    contest_id: practice
+    path: contest.ndjson
+CCS:
+    baseurl: "/jury/"
+    submissionurl: "submission.php?id=@ID@"
+
+teambackup:
+    gitweburl: "/gitweb/"
+
+katalyzer:
+    db:
+        enable: true
+    web:
+        enable: true
+        port: $web_port
+        edit_activity_enabled: true
+    rules:
+        - ContestStatusTransitions
+        - ProblemFirstSolved
+        - RankingChange:
+            breaking_prio_ranks: 1
+            normal_prio_ranks: 10
+        - RejectedSubmissions:
+            normal_rank_threshold: 10
+
+codeActivity:
+    scoreboardFreezeMinutes: 240
+    defaultGranularityMinutes: 5
+judgements:
+    AC: { label: AC, label_long: "Accepted", color: "#10a010", sortOrder: 1 }
+    WA: { label: WA, label_long: "Wrong Answer", color: "#333333", sortOrder: 2 }

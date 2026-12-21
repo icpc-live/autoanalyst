@@ -108,7 +108,8 @@ function feed_query($table, $conditions, $id, $limit)
         $sql_conditions[] = sprintf(' id >= %d ', $id);
     }
     if (isset($conditions)) {
-        $sql_conditions[] = $conditions;
+        // MySQL 8 no longer accepts the legacy end-of-word marker used by iCAT.
+        $sql_conditions[] = str_replace('[[:>:]]', '([^[:alnum:]_]|$)', $conditions);
     }
     $sql_conditions = (count($sql_conditions) > 0) ? ' where ' . implode(" and ", $sql_conditions) : '';
     if (isset($limit)) {

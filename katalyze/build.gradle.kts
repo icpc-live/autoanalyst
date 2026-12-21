@@ -111,6 +111,13 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.register<Exec>("e2eTest") {
+    group = "verification"
+    description = "Replay a local contest through Katalyzer, MySQL and iCAT in Chromium."
+    dependsOn("installDist")
+    commandLine("python3", "../tests/e2e/test_contest.py", "-v")
+}
+
 application {
     //mainClass.set("katalyzeapp.Katalyze")
     mainClass.set("katalyzeapp.KatalyzeAppV2Kt")
