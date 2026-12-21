@@ -196,7 +196,7 @@ Statistics about the problem:
 
         #########################################
         $result = mysqli_query($db, "select count(*) as count_one_edit from "
-            . " (select *, count(*) as c from edit_activity_problem "
+            . " (select team_id, count(*) as c from edit_activity_problem "
             . " where problem_id = '$problem_id' group by team_id having c = 1) as arbitrary_table_name");
         if ($result) {
             $row = mysqli_fetch_assoc($result);
@@ -207,7 +207,7 @@ Statistics about the problem:
 
         #########################################
         $result = mysqli_query($db, "select count(*) as count_two_plus_edits from "
-            . " (select *, count(*) as c from edit_activity_problem "
+            . " (select team_id, count(*) as c from edit_activity_problem "
             . " where problem_id = '$problem_id' group by team_id having c > 1) as arbitrary_table_name");
         if ($result) {
             $row = mysqli_fetch_assoc($result);

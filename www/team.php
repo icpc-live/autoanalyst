@@ -121,7 +121,9 @@ while ($row = mysqli_fetch_assoc($result)) {
         printf("%s (Id: %d)", $school_name, $team_id);
      ?> </div>
     <div id="teamname">Team: <?php echo $team_row["team_name"]; ?></div>
+    <?php if (!empty($team_row["country"])): ?>
     <div id="country">Country: <?php $c = $team_row["country"]; printf("<a href='javascript:search_query(\"%s\", \"country\");'>%s <img class='flag' src='images/flags/%s.png'></a>", $c, $c, $c); ?></div>
+    <?php endif; ?>
 </div>
 
 <div id="video_container">
@@ -192,7 +194,7 @@ while ($row = mysqli_fetch_assoc($result)) {
             </table>
        </div>
     </div>
-<!--
+<?php /* Disabled historical panels depend on tables outside the current schema.
     <div id="past_wf_performance">
         <table border>
             <tr> <th>Year</th> <th>Place in WF</th> <th>Solved</th> <th>Time</th> </tr>
@@ -223,7 +225,7 @@ while ($row = mysqli_fetch_assoc($result)) {
     <div id="fun_facts">Fun facts:
     <?php gen_facts($db, $team_id, "fun"); ?>
     </div>
--->
+*/ ?>
     
 </div>
 

@@ -1,0 +1,17 @@
+{"type":"contest","id":"practice","data":{"id":"practice","name":"Practice Contest","start_time":"2024-04-18T10:00:00Z","duration":"5:00:00","scoreboard_freeze_duration":"1:00:00","scoreboard_type":"pass-fail","penalty_time":20},"token":"1"}
+{"type":"organizations","id":"11","data":{"id":"11","name":"North","formal_name":"North University"},"token":"2"}
+{"type":"organizations","id":"12","data":{"id":"12","name":"South","formal_name":"South University"},"token":"3"}
+{"type":"teams","id":"1","data":{"id":"1","name":"Owls","organization_id":"11","group_ids":[]},"token":"4"}
+{"type":"teams","id":"2","data":{"id":"2","name":"Foxes","organization_id":"12","group_ids":[]},"token":"5"}
+{"type":"judgement-types","id":"AC","data":{"id":"AC","name":"Accepted","penalty":false,"solved":true},"token":"6"}
+{"type":"judgement-types","id":"WA","data":{"id":"WA","name":"Wrong Answer","penalty":true,"solved":false},"token":"7"}
+{"type":"languages","id":"cpp","data":{"id":"cpp","name":"C++","extensions":["cpp"]},"token":"8"}
+{"type":"problems","id":"bridges","data":{"id":"bridges","label":"A","name":"Bridges","ordinal":0,"rgb":"#667788","test_data_count":10},"token":"9"}
+{"type":"state","data":{"started":"2024-04-18T10:00:00Z"},"token":"10"}
+{"type":"submissions","id":"101","data":{"id":"101","language_id":"cpp","problem_id":"bridges","team_id":"1","contest_time":"0:03:00","time":"2024-04-18T10:03:00Z"},"token":"11"}
+{"type":"judgements","id":"201","data":{"id":"201","submission_id":"101","judgement_type_id":"WA","start_contest_time":"0:03:01","start_time":"2024-04-18T10:03:01Z","end_contest_time":"0:03:05","end_time":"2024-04-18T10:03:05Z"},"token":"12"}
+{"type":"submissions","id":"102","data":{"id":"102","language_id":"cpp","problem_id":"bridges","team_id":"2","contest_time":"0:07:00","time":"2024-04-18T10:07:00Z"},"token":"13"}
+{"type":"judgements","id":"202","data":{"id":"202","submission_id":"102","judgement_type_id":"AC","start_contest_time":"0:07:01","start_time":"2024-04-18T10:07:01Z","end_contest_time":"0:07:05","end_time":"2024-04-18T10:07:05Z"},"token":"14"}
+{"type":"submissions","id":"103","data":{"id":"103","language_id":"cpp","problem_id":"bridges","team_id":"1","contest_time":"0:12:00","time":"2024-04-18T10:12:00Z"},"token":"15"}
+{"type":"judgements","id":"203","data":{"id":"203","submission_id":"103","judgement_type_id":"AC","start_contest_time":"0:12:01","start_time":"2024-04-18T10:12:01Z","end_contest_time":"0:12:05","end_time":"2024-04-18T10:12:05Z"},"token":"16"}
+{"type":"state","data":{"started":"2024-04-18T10:00:00Z","ended":"2024-04-18T15:00:00Z","finalized":"2024-04-18T15:01:00Z"},"token":"17"}
