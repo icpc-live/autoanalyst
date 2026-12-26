@@ -17,16 +17,17 @@ class ConfigurationTest {
 
     private val common get() = directory.resolve("common.yaml")
     private val api get() = directory.resolve("api.yaml")
+    private val database = "database: {name: example, user: test, passwordFile: password}"
 
     @BeforeEach
     fun configure() {
         common.writeText("contestId: 007\napiUrl: http://localhost:8100\ntimeZone: UTC\n")
-        api.writeText("shutdownGracePeriod: 30s\n")
+        directory.resolve("password").writeText("test-password")
+        api.writeText(database)
     }
 
     @Test
     fun defaultsAndExplicitFilesOnly() {
-        api.writeText("{}")
         val previous = System.setProperty("internal.port", "9999")
         try {
             val config = loadConfiguration(directory)
@@ -52,8 +53,8 @@ class ConfigurationTest {
             api.writeText("database: {name: example, user: test, passwordFile: '$path'}")
             secret.writeText(" keep spaces \r\n")
             val config = loadConfiguration(directory)
-            assertEquals(secret, config.api.database?.passwordFile)
-            assertEquals(" keep spaces ", config.databasePassword?.value)
+            assertEquals(secret, config.api.database.passwordFile)
+            assertEquals(" keep spaces ", config.databasePassword.value)
             assertFalse(config.databasePassword.toString().contains("keep spaces"))
             secret.writeText("\n")
             rejected("api.yaml", "database.passwordFile")
@@ -78,9 +79,11 @@ class ConfigurationTest {
             "bad: [BAD_VALUE" to "line",
             "external: {port: 9090}\n---\nignored: BAD_VALUE" to "line",
         )) {
-            api.writeText(yaml)
+            api.writeText(if (yaml.startsWith("database:")) yaml else "$database\n$yaml")
             rejected("api.yaml", field)
         }
+        api.writeText("{}")
+        rejected("api.yaml", "database")
     }
 
     @Test

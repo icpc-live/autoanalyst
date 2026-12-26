@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API currently supports configuration validation and health checks. PostgreSQL startup and contest processing are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API currently supports configuration validation, PostgreSQL startup and health checks. Contest processing is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -22,21 +22,27 @@ Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository
 ./gradlew build
 ```
 
-The first run downloads Gradle, plugins and dependencies. The build includes API configuration tests and process tests that run the packaged launcher on temporary loopback ports. Use `./gradlew :api:test` to run them separately.
+The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged API tests. Both run during `check` and `build`.
+
+Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. Tests need no Docker, local database installation or contest credentials.
 
 Register each module in [settings.gradle.kts](settings.gradle.kts). Applying `alias(libs.plugins.kotlin.jvm)` in a module's `plugins` block selects the shared Java 21 toolchain and Kotlin test setup on JUnit Platform. Pin library and plugin versions in the [version catalog](gradle/libs.versions.toml).
 
 ## Run the API
 
-From the root, validate the [example configuration](examples/config) and start the packaged server.
+Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
+
+From the root, substitute your directory for `/path/to/contest` and run the packaged server.
 
 ```sh
 ./gradlew :api:installDist
-api/build/install/api/bin/api validate-config --config examples/config
-api/build/install/api/bin/api serve --config examples/config
+api/build/install/api/bin/api validate-config --config /path/to/contest
+api/build/install/api/bin/api serve --config /path/to/contest
 ```
 
-Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Validation checks the same settings and referenced files as startup without opening sockets. Invalid configuration exits with code 2. A listener startup failure exits with code 1.
+Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
+
+Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 
 The examples bind to loopback. In another terminal, check the internal listener.
 
@@ -45,11 +51,9 @@ curl -i http://127.0.0.1:8100/health/live
 curl -i http://127.0.0.1:8100/health/ready
 ```
 
-Liveness returns HTTP 200 while the API is serving requests. Readiness currently requires both listeners to be started and returns 503 while unavailable. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
+Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners and a working database connection. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
 
-The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config examples/config"`. Ctrl+C or SIGTERM shuts down both listeners. The default shutdown budget is 30 seconds.
-
-Keep contest configuration in its own repository. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. When configuring the optional database section, mount a nonempty password file outside Git. Relative paths resolve against the referring YAML file. Validation reads the password without connecting to PostgreSQL.
+The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
 
 ## Reference contest
 

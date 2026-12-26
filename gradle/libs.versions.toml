@@ -5,6 +5,12 @@ ktor = "3.6.3"
 hoplite = "3.0.11"
 snakeyaml = "2.7"
 logback = "1.6.10"
+jdbi = "3.56.0"
+hikari = "7.1.0"
+postgresql = "42.7.15"
+flyway = "13.15.0"
+zonky = "2.2.3"
+postgres-binaries = "18.7.0"
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
@@ -19,3 +25,11 @@ hoplite-core = { module = "com.sksamuel.hoplite:hoplite-core", version.ref = "ho
 hoplite-yaml = { module = "com.sksamuel.hoplite:hoplite-yaml", version.ref = "hoplite" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+jdbi-core = { module = "org.jdbi:jdbi3-core", version.ref = "jdbi" }
+hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
+flyway-postgres = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
+zonky = { module = "io.zonky.test:embedded-postgres", version.ref = "zonky" }
+postgres-linux = { module = "io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64", version.ref = "postgres-binaries" }
+postgres-mac = { module = "io.zonky.test.postgres:embedded-postgres-binaries-darwin-arm64v8", version.ref = "postgres-binaries" }

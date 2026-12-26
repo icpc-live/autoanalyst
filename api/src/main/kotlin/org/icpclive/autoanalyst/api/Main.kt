@@ -2,6 +2,7 @@ package org.icpclive.autoanalyst.api
 
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
+import java.sql.SQLException
 import kotlin.system.exitProcess
 
 private const val USAGE = "Usage: api (serve|validate-config) --config <directory>"
@@ -25,8 +26,18 @@ fun main(args: Array<String>) {
     log.atInfo().addKeyValue("contestId", config.common.contestId).log("configuration_valid")
     if (args[0] == "validate-config") return
 
+    val database = try {
+        Database.open(config.api.database, config.databasePassword)
+    } catch (e: Exception) {
+        val failure = log.atError().addKeyValue("cause", e.javaClass.simpleName)
+        val sqlError = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<SQLException>().firstOrNull()
+        if (sqlError != null) failure.addKeyValue("sqlState", sqlError.sqlState)
+        failure.log("database_startup_failed")
+        exitProcess(1)
+    }
+    log.atInfo().addKeyValue("contestId", config.common.contestId).log("database_ready")
     try {
-        serve(config)
+        database.use { serve(config, it) }
     } catch (e: Exception) {
         log.atError().addKeyValue("cause", e.javaClass.simpleName).log("api_failed")
         exitProcess(1)

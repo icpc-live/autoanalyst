@@ -508,6 +508,8 @@ Keep frequently queried IDs and times in relational columns. Versioned event pay
 
 Start each contest or rehearsal with an empty database. Keep a single canonical `schema.sql` on `master`. No incremental migrations live there. Initialize an empty database once and establish its Flyway baseline. On a contest branch keep that starting schema fixed and add forward-only numbered SQL migrations. At API startup validate the history and apply pending migrations automatically before serving requests. Stop on failure. Never reset data as a startup or repair strategy.
 
+Gradle packages [the canonical schema](../api/src/main/resources/schema.sql) as `db/migration/V1__schema.sql`. Using a versioned SQL baseline ensures Flyway checks its checksum on restart. Keep the file unchanged for the lifetime of a contest database. Place contest-only upgrades in `api/src/main/resources/db/migration/` starting with `V2__description.sql`. The API refuses to adopt an unmanaged nonempty `public` schema or start against versions newer than the deployed branch. Validation of YAML and mounted files remains offline.
+
 Before bringing general changes back to `master`, fold the contest migrations into the canonical schema and compare a fresh database with an upgraded one. Keep the contest branch for reopening its database. No legacy MySQL importer is planned. Schema upgrades, payload evolution and contest reconstruction are separate operations.
 
 ### Binary storage
@@ -545,7 +547,7 @@ Use structured JSON logs with rotation in production and readable local output i
 
 Expose liveness, readiness and progress independently through internal health and status resources. The API accepts worker connections before generation activation. A quiet contest is normal. iCAT displays status and a persistent connection warning even when the API cannot serve diagnostics.
 
-Use `GET /health/live` and `GET /health/ready` at the root of the internal listener, outside the contest namespace. Return HTTP 200 when healthy and 503 when unavailable. Initial process readiness requires both listeners. Extend the readiness check as database startup and required worker activation land. Worker registration must remain reachable during synchronization.
+Use `GET /health/live` and `GET /health/ready` at the root of the internal listener, outside the contest namespace. Return HTTP 200 when healthy and 503 when unavailable. Initial process readiness requires both listeners and a working database connection. Extend readiness with required worker activation in M2. Worker registration must remain reachable during synchronization.
 
 | Area | Useful evidence |
 |---|---|

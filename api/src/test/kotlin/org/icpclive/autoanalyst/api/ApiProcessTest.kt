@@ -1,5 +1,6 @@
 package org.icpclive.autoanalyst.api
 
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -14,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@Tag("integration")
 class ApiProcessTest {
     @TempDir
     lateinit var directory: Path
@@ -26,16 +28,17 @@ class ApiProcessTest {
         bind(InetSocketAddress("127.0.0.1", port))
     }
 
+    private fun ports() = reserve().use { first ->
+        reserve().use { second -> first.localPort to second.localPort }
+    }
+
     @Test
     fun packagedServerIsolatesListenersAndHandlesSigterm() {
-        val (internal, external) = reserve().use { first ->
-            reserve().use { second -> first.localPort to second.localPort }
-        }
-        configure(internal, external)
+        val (internal, external) = ports()
+        val db = TestDatabase(empty = true)
+        configure(internal, external, db)
         runApi("serve") { process ->
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
-            while (process.isAlive && "api_started" !in logs && System.nanoTime() < deadline) Thread.sleep(50)
-            assertContains(logs, "api_started")
+            awaitStartup(process)
             assertEquals(200, status(internal, "/health/live"))
             assertEquals(200, status(internal, "/health/ready"))
             for (path in listOf("/health/live", "/health/ready", "/api/v1/contests/practice/state", "/swagger")) {
@@ -45,6 +48,69 @@ class ApiProcessTest {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
             assertEquals(2, logs.lines().count { "listener_stopped" in it }, logs)
         }
+        db.execute("INSERT INTO contest(id) VALUES ('retained')")
+        runApi("serve") { process ->
+            awaitStartup(process)
+            db.source.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("SELECT id FROM contest").use {
+                        assertTrue(it.next())
+                        assertEquals("retained", it.getString(1))
+                    }
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun temporaryDatabaseOutageAffectsOnlyReadiness() {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        runApi("serve") { process ->
+            awaitStartup(process)
+            assertEquals(200, status(internal, "/health/ready"))
+            db.withConnectionsDisabled {
+                assertEquals(503, status(internal, "/health/ready"))
+                assertEquals(200, status(internal, "/health/live"))
+            }
+            // The pool may still be replacing connections that died during the outage.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (status(internal, "/health/ready") == 503 && System.nanoTime() < deadline) Thread.sleep(100)
+            assertEquals(200, status(internal, "/health/ready"), logs)
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun corruptHistoryFailsBeforeServingAndOfflineValidationStillWorks() {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        db.execute("UPDATE flyway_schema_history SET checksum = 42")
+        runApi("validate-config") { process ->
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue(), logs)
+            assertFalse("database_ready" in logs)
+        }
+        runApi("serve") { process ->
+            assertTrue(process.waitFor(15, TimeUnit.SECONDS))
+            assertEquals(1, process.exitValue(), logs)
+            assertContains(logs, "database_startup_failed")
+            assertContains(logs, "FlywayValidateException")
+            assertFalse("api_started" in logs)
+            assertFalse("listener_stopped" in logs)
+        }
+    }
+
+    private fun awaitStartup(process: Process) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (process.isAlive && "api_started" !in logs && System.nanoTime() < deadline) Thread.sleep(50)
+        assertContains(logs, "database_ready")
+        assertContains(logs, "api_started")
     }
 
     @Test
@@ -83,7 +149,7 @@ class ApiProcessTest {
         }
     }
 
-    private fun configure(internal: Int, external: Int) {
+    private fun configure(internal: Int, external: Int, db: TestDatabase = TestDatabase()) {
         directory.resolve("common.yaml").writeText("contestId: practice\ntimeZone: UTC\napiUrl: http://127.0.0.1:$internal")
         directory.resolve("secret").writeText("SENSITIVE_VALUE")
         api.writeText(
@@ -91,7 +157,7 @@ class ApiProcessTest {
             internal: {port: $internal}
             external: {port: $external}
             shutdownGracePeriod: 2s
-            database: {name: test, user: test, passwordFile: secret}
+            database: {name: ${db.name}, port: ${db.port}, user: postgres, passwordFile: secret}
             """.trimIndent(),
         )
     }
@@ -112,7 +178,7 @@ class ApiProcessTest {
 
     private fun status(port: Int, path: String, hostPort: Int = port): Int = Socket().use { socket ->
         socket.connect(InetSocketAddress("127.0.0.1", port), 2000)
-        socket.soTimeout = 3000
+        socket.soTimeout = 7000
         val request = "GET $path HTTP/1.1\r\nHost: 127.0.0.1:$hostPort\r\nConnection: close\r\n\r\n"
         socket.getOutputStream().write(request.toByteArray())
         socket.getInputStream().bufferedReader().readLine().split(' ')[1].toInt()

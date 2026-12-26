@@ -24,7 +24,7 @@ internal data class ApiConfig(
     val internal: Listener = Listener(8100),
     val external: Listener = Listener(8099),
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
-    val database: DatabaseConfig? = null,
+    val database: DatabaseConfig,
 )
 
 internal class Secret(val value: String) {
@@ -34,7 +34,7 @@ internal class Secret(val value: String) {
 internal class Configuration(
     val common: CommonConfig,
     val api: ApiConfig,
-    val databasePassword: Secret?,
+    val databasePassword: Secret,
 )
 
 internal class ConfigError(message: String) : Exception(message)
@@ -71,13 +71,13 @@ internal fun loadConfiguration(directory: Path): Configuration {
         throw ConfigError("$apiFile: shutdownGracePeriod must be a positive duration in milliseconds or longer")
     }
 
-    val database = api.database?.let {
+    val database = api.database.let {
         validateAddress("database", it.host, it.port)
         if (it.name.isBlank()) throw ConfigError("$apiFile: database.name must not be blank")
         if (it.user.isBlank()) throw ConfigError("$apiFile: database.user must not be blank")
         it.copy(passwordFile = apiFile.resolveSibling(it.passwordFile).normalize())
     }
-    val password = database?.let {
+    val password = database.let {
         val path = it.passwordFile
         val content = try {
             if (!Files.isRegularFile(path)) throw IOException()

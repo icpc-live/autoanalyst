@@ -14,7 +14,7 @@ import io.ktor.server.routing.routing
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun serve(config: Configuration) {
+internal fun serve(config: Configuration, database: Database) {
     val ready = AtomicBoolean(false)
     val stopped = CountDownLatch(2)
 
@@ -31,7 +31,11 @@ internal fun serve(config: Configuration) {
             monitor.subscribe(ApplicationStopPreparing) { ready.set(false) }
             monitor.subscribe(ApplicationStopped) {
                 log.atInfo().addKeyValue("listener", name).log("listener_stopped")
-                stopped.countDown()
+                synchronized(stopped) {
+                    // During SIGTERM the JVM waits for Ktor's hooks, not the main thread.
+                    if (stopped.count == 1L) database.close()
+                    stopped.countDown()
+                }
             }
             routes()
         }
@@ -49,7 +53,7 @@ internal fun serve(config: Configuration) {
                 call.respondText("live", ContentType.Text.Plain)
             }
             get("/health/ready") {
-                if (ready.get()) {
+                if (ready.get() && database.available()) {
                     call.respondText("ready", ContentType.Text.Plain)
                 } else {
                     call.respondText("unavailable", ContentType.Text.Plain, HttpStatusCode.ServiceUnavailable)

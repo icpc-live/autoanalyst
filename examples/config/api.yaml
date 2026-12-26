@@ -6,10 +6,9 @@ external:
   port: 8099
 shutdownGracePeriod: 30s
 
-# Optional until database startup is implemented. Mount the password outside Git.
-# database:
-#   host: 127.0.0.1
-#   port: 5432
-#   name: autoanalyst
-#   user: autoanalyst
-#   passwordFile: /run/secrets/postgres-password
+database:
+  host: 127.0.0.1
+  port: 5432
+  name: autoanalyst
+  user: autoanalyst
+  passwordFile: /run/secrets/postgres-password
