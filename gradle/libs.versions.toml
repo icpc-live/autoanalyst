@@ -1,6 +1,10 @@
 [versions]
 kotlin = "2.4.21"
 junit = "6.1.3"
+ktor = "3.6.3"
+hoplite = "3.0.11"
+snakeyaml = "2.7"
+logback = "1.6.10"
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
@@ -10,3 +14,8 @@ kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", versi
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+hoplite-core = { module = "com.sksamuel.hoplite:hoplite-core", version.ref = "hoplite" }
+hoplite-yaml = { module = "com.sksamuel.hoplite:hoplite-yaml", version.ref = "hoplite" }
+snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }

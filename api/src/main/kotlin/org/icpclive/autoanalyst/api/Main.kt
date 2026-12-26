@@ -1,0 +1,34 @@
+package org.icpclive.autoanalyst.api
+
+import org.slf4j.LoggerFactory
+import java.nio.file.Path
+import kotlin.system.exitProcess
+
+private const val USAGE = "Usage: api (serve|validate-config) --config <directory>"
+internal val log = LoggerFactory.getLogger("autoanalyst.api")
+
+fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("--help"))) {
+        println(USAGE)
+        return
+    }
+    if (args.size != 3 || args[0] !in setOf("serve", "validate-config") || args[1] != "--config" || args[2].isBlank()) {
+        System.err.println(USAGE)
+        exitProcess(2)
+    }
+    val config = try {
+        loadConfiguration(Path.of(args[2]))
+    } catch (e: ConfigError) {
+        log.atError().addKeyValue("error", e.message).log("configuration_invalid")
+        exitProcess(2)
+    }
+    log.atInfo().addKeyValue("contestId", config.common.contestId).log("configuration_valid")
+    if (args[0] == "validate-config") return
+
+    try {
+        serve(config)
+    } catch (e: Exception) {
+        log.atError().addKeyValue("cause", e.javaClass.simpleName).log("api_failed")
+        exitProcess(1)
+    }
+}

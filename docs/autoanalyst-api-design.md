@@ -108,6 +108,8 @@ Generate and commit iCAT types with `openapi-typescript`. A Gradle task regenera
 
 ## Configuration
 
+The [API startup instructions](../README.md#run-the-api) and [examples](../examples/config) show the currently implemented subset. Select the directory with `api serve --config <directory>` or check it offline with `api validate-config --config <directory>`.
+
 Keep contest configuration in a separate Git repository. Use Hoplite with typed YAML, strict key checking, Kotlin defaults and explicitly selected files. Each application reads `common.yaml` for the contest ID, API URL and time zone plus its own file. Resolve references relative to the referring file. Avoid implicit environment, system property or user-file overrides and general inheritance. Load once at startup. Operational flags such as `--rebuild-contest` are explicit.
 
 | File | Contents |
@@ -542,6 +544,8 @@ CI and local builds use the same tasks for individual archives and a complete bu
 Use structured JSON logs with rotation in production and readable local output in development. Include stable event names, timestamps, component and configuration revisions, contest, generation, sequence, worker session, rule and subject where relevant. Exclude credentials, hidden verdicts and privileged contents, including in upstream error diagnostics.
 
 Expose liveness, readiness and progress independently through internal health and status resources. The API accepts worker connections before generation activation. A quiet contest is normal. iCAT displays status and a persistent connection warning even when the API cannot serve diagnostics.
+
+Use `GET /health/live` and `GET /health/ready` at the root of the internal listener, outside the contest namespace. Return HTTP 200 when healthy and 503 when unavailable. Initial process readiness requires both listeners. Extend the readiness check as database startup and required worker activation land. Worker registration must remain reachable during synchronization.
 
 | Area | Useful evidence |
 |---|---|
