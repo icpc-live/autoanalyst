@@ -4,8 +4,7 @@ Read the [v3 design](docs/autoanalyst-api-design.md) for system behavior and the
 
 ## Workflow
 
-- This repository contains the legacy application until the rewrite begins. Start M0.1 only when asked to begin implementation. Create `autoanalyst-v3` from the committed design work. Its first commit removes the old implementation in isolation. Preserve `LICENSE.md`, this file and the v3 documents, including the recovery runbook.
-- Develop directly on that one branch. Keep commits focused and descriptive. Leave `master` on the legacy version and defer the first PR until v3 works. Skip feature branches and intermediate PRs.
+- Develop directly on `autoanalyst-v3`. The legacy implementation was removed in the first rewrite commit. Keep commits focused and descriptive. Leave `master` on the legacy version and defer the first PR until v3 works. Skip feature branches and intermediate PRs.
 - Update the checklist with the code. Check off verified work only. Record milestone verification and explain skipped checks. Update the design, configuration examples, contract fixtures and generated types when their behavior changes.
 - Prefer the simplest implementation for one contest server. Treat the [scale goals](docs/autoanalyst-api-design.md#deployment-scale-and-optional-goals) as optional.
 
@@ -13,12 +12,7 @@ Read the [v3 design](docs/autoanalyst-api-design.md) for system behavior and the
 
 Use JDK 21 and the repository Gradle wrapper. Run focused tests while editing, then the relevant [root checks](docs/implementation-plan.md#build-and-ci) as they become available. Use `./gradlew check` for full verification and `./gradlew build` for distributions. Keep tests deterministic with local feeds, disposable PostgreSQL and temporary repositories.
 
-The legacy reference is `7753fa6`. Inspect it after deletion with `git show 7753fa6:tests/e2e/test_contest.py` or `git ls-tree -r 7753fa6`. While the legacy tree is present, its [browser test](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/README.md) uses a disposable MySQL database. Run from the repository root as needed.
-
-```sh
-./katalyze/gradlew -p katalyze test --tests 'rules_kt.*' --tests FeedReplayTest
-./katalyze/gradlew -p katalyze e2eTest
-```
+Use the [reference contest](tests/e2e/contest.ndjson) for replay tests. Inspect its original assertions with `git show 7753fa6:tests/e2e/test_contest.py`. Consult the [legacy test instructions](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/README.md) only in a separate legacy checkout.
 
 Avoid the legacy remote `KatalyzerV2Test`. Never use real contest credentials, databases or team backups in tests.
 

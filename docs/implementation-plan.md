@@ -1,6 +1,6 @@
 # AutoAnalyst v3 implementation plan
 
-The [design](autoanalyst-api-design.md) defines the system. This checklist tracks the rewrite in delivery order. Follow [AGENTS.md](../AGENTS.md) for repository conventions. All work below is pending at the start of the rewrite.
+The [design](autoanalyst-api-design.md) defines the system. This checklist tracks the rewrite in delivery order. Follow [AGENTS.md](../AGENTS.md) for repository conventions.
 
 Work directly on `autoanalyst-v3`. Keep `master` usable for legacy contests until v3 works. Take one small, independently verifiable step at a time. Mark a task complete with its implementation and tests. Record the command and outcome at the end of each milestone. Keep unfinished behavior visible in this file. Resolve [open details](autoanalyst-api-design.md#compatibility-and-design-limits) in the first task that needs them and update the design there.
 
@@ -8,7 +8,8 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 ## M0 — Start the rewrite and establish the build
 
-- [ ] **M0.1** Start `autoanalyst-v3` from the committed design work. In its first commit remove the legacy implementation, old setup files, tests and workflows. Retain the license, v3 documents, runbook and agent guidance. Keep this deletion isolated. In the following commit write a new README and recover the small reusable contest fixture from [the reference tree](https://github.com/icpc-live/autoanalyst/tree/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e).
+- [x] **M0.1** Start `autoanalyst-v3` from the committed design work. Remove the legacy implementation in isolation, retaining the license, v3 documents and agent guidance. Add the [README](../README.md) and [reference contest](../tests/e2e/contest.ndjson) in the next commit.
+  - Verified that `git ls-tree -r --name-only d9983b3` lists only the five retained files. Compared the fixture byte for byte with `7753fa6`, parsed all 17 events and checked the first solve and final penalties of 7 and 32 minutes.
 - [ ] **M0.2** Add the root Gradle wrapper, JDK 21 toolchain, Kotlin conventions and pinned dependencies. Create [component modules](autoanalyst-api-design.md#modules-and-api-contracts) as their first functionality lands.
 - [ ] **M0.3** Start the API with separate internal and external Ktor listeners. Implement typed common and API configuration, relative paths, mounted secrets, `validate-config`, structured logs, health endpoints and graceful termination. Add sanitized examples.
 - [ ] **M0.4** Set up Jdbi over JDBC and HikariCP. Initialize an empty PostgreSQL database from `schema.sql` and establish its Flyway baseline. Exercise repeat startup, rollback and failure on invalid history. Use a pinned Zonky embedded PostgreSQL distribution, sharing a server and cloning a template database per integration test. Verify Linux x86-64 and Apple Silicon development support.
