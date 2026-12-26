@@ -1,9 +1,0 @@
-/config.yaml
-/katalyze/bin
-/output
-/katalyze/target
-.metadata
-*.class
-*~
-.idea
-.DS_Store
