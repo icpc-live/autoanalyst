@@ -1,0 +1,102 @@
+# AutoAnalyst v3 implementation plan
+
+The [design](autoanalyst-api-design.md) defines the system. This checklist tracks the rewrite in delivery order. Follow [AGENTS.md](../AGENTS.md) for repository conventions. All work below is pending at the start of the rewrite.
+
+Work directly on `autoanalyst-v3`. Keep `master` usable for legacy contests until v3 works. Take one small, independently verifiable step at a time. Mark a task complete with its implementation and tests. Record the command and outcome at the end of each milestone. Keep unfinished behavior visible in this file. Resolve [open details](autoanalyst-api-design.md#compatibility-and-design-limits) in the first task that needs them and update the design there.
+
+The first runnable target is a local replay driving real standings (M2). M3 makes the system useful to a broadcast consumer. M4 verifies recovery before adding more clients. M5 restores the analyst workflow. M6 and M7 complete contest operations.
+
+## M0 — Start the rewrite and establish the build
+
+- [ ] **M0.1** Start `autoanalyst-v3` from the committed design work. In its first commit remove the legacy implementation, old setup files, tests and workflows. Retain the license, v3 documents, runbook and agent guidance. Keep this deletion isolated. In the following commit write a new README and recover the small reusable contest fixture from [the reference tree](https://github.com/icpc-live/autoanalyst/tree/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e).
+- [ ] **M0.2** Add the root Gradle wrapper, JDK 21 toolchain, Kotlin conventions and pinned dependencies. Create [component modules](autoanalyst-api-design.md#modules-and-api-contracts) as their first functionality lands.
+- [ ] **M0.3** Start the API with separate internal and external Ktor listeners. Implement typed common and API configuration, relative paths, mounted secrets, `validate-config`, structured logs, health endpoints and graceful termination. Add sanitized examples.
+- [ ] **M0.4** Set up Jdbi over JDBC and HikariCP. Initialize an empty PostgreSQL database from `schema.sql` and establish its Flyway baseline. Exercise repeat startup, rollback and failure on invalid history. Use a pinned Zonky embedded PostgreSQL distribution, sharing a server and cloning a template database per integration test. Verify Linux x86-64 and Apple Silicon development support.
+- [ ] **M0.5** Introduce the first versioned resource, Kotlin client, serialization fixture, generated OpenAPI document and local Swagger UI. Start the [build checks](#build-and-ci) with the working tasks.
+
+**Verify** with a fresh checkout, a disposable database and no contest credentials. A valid configuration starts the API twice without data loss. An invalid one exits with a field path and no secret values. The external port cannot serve internal status or API documentation.
+
+## M1 — Ingest and replay a contest
+
+- [ ] **M1.1** Pin live-v3 and support a local composite build. Load native CDS settings and ordered tuning files. Test source discovery from a packaged application. Round-trip normalized contest metadata and run updates through the adapter, including opaque IDs, labels, units and missing optional data.
+- [ ] **M1.2** Ingest finite NDJSON first. Persist a private generation, effective submission state, observed transitions and its ordered log transactionally. Expose generation discovery and the replayable worker stream. Keep activation for M2.
+- [ ] **M1.3** Apply tuning and enforce [freeze visibility](autoanalyst-api-design.md#tuning-and-freeze) before any durable write. Test submissions immediately before, at and after freeze, a delayed verdict, missing timestamps and thaw without a resent verdict.
+- [ ] **M1.4** Add a controllable local CLICS server. Implement the fixed REST target, simultaneous compatibility comparison, both startup timers and periodic live diagnostics. Distinguish failed requests, unchanged updates and actual mismatches.
+- [ ] **M1.5** Exercise a native full-reload CDS plugin against a local fixture. Preserve the successful load boundary and diff subsequent polls. Fail clearly for unsupported incremental sources.
+
+**Verify** by reconstructing the same visible state from the durable log and from each supported input mode for equivalent data. A failed poll leaves good state intact. No original judgement collection or CLICS endpoint is needed to run the full-reload case.
+
+## M2 — Run Katalyzer and activate standings
+
+- [ ] **M2.1** Start a separate Katalyzer process with only API access. Implement registration, exclusive rule and scoreboard ownership, session fencing, heartbeats, generation discovery and independent replay from zero.
+- [ ] **M2.2** Reconstruct live-v3 state and calculate standings. Deliver complete compressed snapshots, including pending counts and potential ranks. Test revision ordering, retries, burst coalescing, contest-minute refreshes and changes after the clock stops.
+- [ ] **M2.3** Accept results independently. Advance a contiguous checkpoint only through durable work. Show lag and incomplete work. Test out-of-order completion and rejection of stale sessions.
+- [ ] **M2.4** Seal the first synchronization boundary, buffer later events and require the configured workers and final scoreboard through that boundary. Activate atomically, drain buffered input and serve active contest resources.
+
+**Verify** with two JVM processes and the reference contest. South leads with 7 penalty minutes. North has 32 after a WA and an AC. A missing required worker prevents readiness while an absent optional worker leaves activation possible.
+
+## M3 — Deliver automatic and human commentary
+
+- [ ] **M3.1** Implement rule factories, subjects, logical keys, provenance, dependencies and explicit outcomes. Start with `ProblemFirstSolved`, `RankingChange` and `RankPredictor` to cover firsts, transitions and historical predictions.
+- [ ] **M3.2** Add human notes and revisions, team and problem reference conversion, permanent commentary IDs and `enteredFeedAt`. Implement same-ID corrections and retractions. Reconcile staged results before first activation.
+- [ ] **M3.3** Commit visible changes and corresponding durable feed records together. Verify concurrent transactions cannot expose a cursor that skips an earlier uncommitted write. Implement the internal analysis feed, replay boundary, invalidations and reconnect.
+- [ ] **M3.4** Implement all three literal [external CLICS routes](autoanalyst-api-design.md#external-feed-and-corrections). Test a real live-v3 consumer, duplicate delivery, unknown tokens, token continuity and corrections. Document both internal streams with wire examples.
+
+**Verify** by following the external feed through a replay and an analyst note. Check collection and item reads, submission references and converted problem IDs. Repeating the write emits no extra event. No control frames or raw contest events appear externally.
+
+## M4 — Prove recovery and reconciliation
+
+- [ ] **M4.1** Handle ordinary restart, forced rebuild and changed tuning. Serve safe active reads during staging. Keep notes, edit records, overrides and feed history contest-scoped. Repeat the preservation checks with real edit data in M6.
+- [ ] **M4.2** Extend first activation to replacement generations. Test concurrent input on both sides of the boundary, a required worker crash, an optional worker lagging, stale writes, lost acknowledgements and API termination immediately before and after commit.
+- [ ] **M4.3** Replay reordered, duplicate, omitted, coalesced and changed updates. Publish a missed historical first solve once, suppress a false temporary first solve, correct a changed verdict under the existing ID and preserve an unreconstructable prediction as unverified.
+- [ ] **M4.4** Exercise the 120-second initial-data and 10-second inactivity defaults with controlled time. Verify nonzero exit and no activation on timeout. Simulate a transparent reconnect with persistent differences. Confirm live diagnostics and operator-triggered recovery.
+
+**Verify** by running each recovery fixture twice. Compare final standings, accepted outcomes, visible revisions and external tokens. A second unchanged reconstruction produces no announcement. Restarting a worker after writing results but before checkpointing closes the gap safely.
+
+## M5 — Restore the iCAT analyst workflow
+
+- [ ] **M5.1** Add React, strict TypeScript, Vite, React Router, Mantine and the Gradle Node build. Generate and commit API types. Configure the development proxy and production static serving under `/icat/`. Check direct navigation, unknown API routes and missing assets.
+- [ ] **M5.2** Implement the shared per-tab synchronizer, Zustand state, applied cursor and TanStack Query invalidations. Test reconnect, reload from zero, late responses, generation replacement, historical notification suppression and persistent connection warnings.
+- [ ] **M5.3** Build scoreboard, team, problem, submission, commentary, note editing and status views. Implement the edit-batch API and seed one observation through HTTP. Show filtered activity and the contest timeline. Resolve the [legacy scoreboard and activity callers](autoanalyst-api-design.md#compatibility-and-design-limits) explicitly.
+- [ ] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
+- [ ] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
+
+**Verify** first solve, WA/AC history, penalties, navigation and seeded activity in Chromium. Submit an analyst note in iCAT and observe it through live NDJSON and both commentary reads. Pause one panel while a second continues updating from the same connection.
+
+## M6 — Collect and attribute real edits
+
+- [ ] **M6.1** Implement Kotlin capture for local directories and CDS backups with native Git, team isolation, capture manifests and simulation from recorded history. Test failed fetches, paths, timestamps and autosaves without content changes.
+- [ ] **M6.2** Process immutable commit pairs independently of capture. Submit idempotent edit batches. Resume from the last acknowledgement after an outage and verify a standalone rescan cannot double-count edits.
+- [ ] **M6.3** Port the inference precedence with reference examples. Support later inference revisions, time-scoped assign, ignore and clear operations through the API, CLI and iCAT. Keep evidence and manual history separate.
+- [ ] **M6.4** Complete file views, activity buckets, timeline filters and interactive ECharts. Invalidate old and new assignments while retaining chart zoom. Repeat the M4 rebuild checks with edits and overrides arriving during staging.
+
+**Verify** with a second end-to-end case using real captured files. Take the API offline, collect more commits, reconnect and retry a lost acknowledgement. Confirm each edit appears once and clearing an override reveals the latest applicable inference.
+
+## M7 — Complete analysis and rehearse deployment
+
+- [ ] **M7.1** Port remaining contest transitions, all-problems and all-teams milestones and rejected-submission rules. Compare against legacy examples. Run source-dependent work in an optional process using privileged API reads and PostgreSQL artifacts. Test `SmallFixAfterAccepted` reuse with changed predecessor, verdict, content, unavailable files and completed negative results.
+- [ ] **M7.2** Implement the [standalone YAML recomputation job](autoanalyst-api-design.md#historical-recomputation). Test earlier context outside the selected interval, a fixed upper bound, dry run, interrupted staging, atomic application and conflicts with live results. A rule fix producing an explicit empty outcome retracts only the covered claim.
+- [ ] **M7.3** Package distributions, static assets, manifests, checksums and Compose examples. Verify committed application, configuration and live-v3 revisions. Exercise offline installation, a single-worker update, an iCAT update with an open tab and a compatible rollback.
+- [ ] **M7.4** Finish operator diagnostics, restart policies and shutdown handling. Rehearse a contest-only Flyway change on disposable databases and compare the upgraded schema with a fresh installation. Adapt the [recovery runbook](generation-recovery.md) to the actual schema and practice recovery from a runaway rule.
+- [ ] **M7.5** Run a single-host rehearsal from the packaged bundle with a real browser, local upstream, backup collector and broadcast consumer. Record revisions, commands, outcomes and known gaps. Review readiness before opening the first v3 PR.
+
+**Verify** the operator can identify a stalled worker, investigate a failed synchronization, deploy a committed fix and resume without reannouncing old commentary or losing human work. Keep automated backups, Prometheus and AI inference outside this milestone.
+
+## Build and CI
+
+These are planned root commands. Introduce each task with its first real check. Keep one GitHub Actions workflow running ordinary checks on every push, including the rewrite branch. Use local fixtures, no live credentials and no Docker dependency for ordinary tests. Retain test reports and sanitized failure diagnostics.
+
+| Command | Purpose |
+|---|---|
+| `./gradlew format` | Apply Kotlin and frontend formatting locally |
+| `./gradlew lint` | Read-only ktlint, compiler, ESLint, strict TypeScript and Prettier checks |
+| `./gradlew test` | Kotlin unit tests and frontend Vitest / React Testing Library tests |
+| `./gradlew integrationTest` | Database, HTTP, adapter and protocol tests |
+| `./gradlew e2eTest` | Packaged services and browser scenarios as they become available |
+| `./gradlew generateApiTypes` | Regenerate committed iCAT types from OpenAPI |
+| `./gradlew check` | Run lint, unit, integration, end-to-end and generated-type freshness checks |
+| `./gradlew build` | Run checks and assemble distributions |
+
+Use `./gradlew build` in CI and targeted tasks locally. Keep backend-only iteration available through module tasks. Require explicit review of changed contract fixtures. Never let generation silently overwrite a stale checked-in file and pass CI.
+
+**Optional scale exercise.** If inexpensive, add a manual `./gradlew contestScaleTest` using 150 teams, 12 problems, five hours, 10,000 submissions, bursts of 100 per minute and 10 analysts plus 10 observers. Measure through the first eligible live commentary after a full rebuild. The [five-minute goal and other optimizations](autoanalyst-api-design.md#deployment-scale-and-optional-goals) are advisory. Skip them if they complicate the implementation.

@@ -5,7 +5,7 @@
 ## 1. Stop growth and preserve the recovery path
 
 1. Stop the suspected worker and any recomputation jobs. Suspend their automatic restarts. Disable the faulty rule or pin a known-good build in the configuration that will be used on restart.
-2. Stop AutoAnalyst and the other writers. Pause external traffic. Continue Git capture separately if the collector can retain unacknowledged batches. Record the last accepted batch, upstream cursor and any collection gap.
+2. Stop AutoAnalyst and the other writers. Pause external traffic. Continue Git capture separately if the collector can retain unacknowledged batches. Record the last accepted batch, each affected generation's last committed AutoAnalyst sequence and any collection gap. The live-v3 flow may expose no upstream cursor.
 3. Check free space on the data and write-ahead log (WAL) volumes. Restore headroom before further writes if either is near exhaustion. Never delete PostgreSQL files by hand.
 4. Verify a restorable backup or snapshot on independent storage. Save a bounded sample of the faulty output, input sequences and rule version. Do not fill the affected disk with a second copy of the database.
 

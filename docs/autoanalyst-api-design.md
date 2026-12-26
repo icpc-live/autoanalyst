@@ -1,16 +1,18 @@
-# AutoAnalyst v3 API design
+# AutoAnalyst v3 design
 
 **Status** — Agreed architecture for the redesign. This document describes target behavior. The [current application](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/katalyze/src/main/kotlin/katalyzeapp/KatalyzerV2.kt) still uses MySQL and runs ingestion, analysis, and HTTP serving together. Endpoint spellings, ports, serialized examples, and configuration keys below illustrate the contracts unless identified as existing interfaces.
 
 AutoAnalyst ingests each contest once and owns its durable history. Katalyzer computes standings and commentary from a replayable contest stream. Code Analyzer observes editing activity and estimates which problems teams are working on. iCAT presents their combined results and lets analysts contribute notes and corrections.
 
-The central recovery guarantee is that **rebuilding a contest can change our understanding of its history without announcing the same news twice**. A first solve missed during an outage must still reach the commentary feed if the evidence supports it. An apparent first solve caused solely by replay order must never reach it.
+The central recovery guarantee is that **rebuilding a contest can change our understanding of its history without announcing the same news twice**. A first solve missed during an outage must still reach the commentary feed if the evidence supports it. Suppress apparent first solves caused solely by staged replay order. [Transparent upstream reconnects](#live-consistency-checks) have weaker guarantees.
 
-**Rewrite boundary.** AutoAnalyst v3 is a complete rewrite. The future implementation branch is `autoanalyst-v3`. Its first commit removes the existing code. The current repository remains a behavioral reference through Git history. Kotlin is preferred wherever useful, including for functionality currently in PHP or Python. The names iCAT, Code Analyzer and Katalyzer identify responsibilities in this design. They impose no requirement to retain the current languages, source trees or database schema.
+**Rewrite boundary.** AutoAnalyst v3 is a complete rewrite. The first commit on `autoanalyst-v3` removes the legacy code. Git revision `7753fa6` remains the behavioral reference. The [implementation plan](implementation-plan.md) tracks work and acceptance tests. [AGENTS.md](../AGENTS.md) describes how to work in this repository.
 
 ## Contents
 
 - [System boundaries](#system-boundaries)
+- [Modules and API contracts](#modules-and-api-contracts)
+- [Configuration](#configuration)
 - [Contest ingestion and visibility](#contest-ingestion-and-visibility)
 - [Generations and recovery](#generations-and-recovery)
 - [Worker protocol](#worker-protocol)
@@ -20,7 +22,10 @@ The central recovery guarantee is that **rebuilding a contest can change our und
 - [Code Analyzer and file mappings](#code-analyzer-and-file-mappings)
 - [Activity and timeline](#activity-and-timeline)
 - [Feed persistence and synchronization](#feed-persistence-and-synchronization)
+- [iCAT workspaces](#icat-workspaces)
 - [PostgreSQL and artifacts](#postgresql-and-artifacts)
+- [Deployment and updates](#deployment-and-updates)
+- [Monitoring and failure handling](#monitoring-and-failure-handling)
 - [Deployment scale and optional goals](#deployment-scale-and-optional-goals)
 - [Compatibility and design limits](#compatibility-and-design-limits)
 
@@ -61,7 +66,7 @@ One Ktor service has two listeners backed by the same domain services. The propo
 
 | Representative paths | Purpose |
 |---|---|
-| `/state`, `/teams`, `/problems`, `/submissions`, `/judgements` | Read effective contest data, including original judgement details where available |
+| `/state`, `/teams`, `/problems`, `/submissions`, `/submissions/{id}/history` | Read effective contest data, current submission results and observed transitions |
 | `/submissions/{id}/files` | Retrieve available source archives or file representations for analysis |
 | `/generations`, `/generations/{g}`, `/workers` | Discover active and staged generations, source synchronization, ownership, checkpoints and lag |
 | `/generations/{g}/analysis`, `/generations/{g}/scoreboard`, `/generations/{g}/workers/{workerId}/checkpoint` | Write independently retryable results and progress within one generation |
@@ -77,18 +82,80 @@ Use `live-v3` as the common **computational model**. Native adapters produce con
 
 Resource IDs are opaque strings scoped to a contest. Keep upstream IDs distinct from display labels. Problem `bridges` may have label `A`. The [existing commentary reference conversion](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/katalyze/src/main/kotlin/katalyzeapp/CommentaryEntityReferences.kt) illustrates the boundary between iCAT's `#t2` / `#pA` and CLICS `{team:2}` / `{problem:bridges}`. Use stable IDs internally and resolve labels using the applicable contest metadata.
 
+## Modules and API contracts
+
+Use a single Gradle multi-project build. The three Kotlin/JVM applications run independently. Keep internal packages together until a real sharing need justifies another module.
+
+| Module | Responsibility and dependencies |
+|---|---|
+| `api-model` | AutoAnalyst wire types and `kotlinx.serialization`. No Ktor, database or live-v3 dependencies. |
+| `api-client` | Handwritten typed Kotlin clients over Ktor Client with CIO, using `api-model` |
+| `live-v3-adapter` | Shared conversions between `api-model` and live-v3 CDS core, with explicit units, optional fields and scoring semantics |
+| `api` | Ktor listeners, ingestion plugins, native CLICS types, adapter, domain services and all persistence |
+| `katalyzer` | API client, adapter, live-v3 computations, rules and finite recomputation CLI |
+| `code-analyzer` | API client, local backup and Git processing, inference and CLI operations |
+| `icat` | Standalone React and TypeScript project. Gradle orchestrates npm tasks for complete builds. |
+
+Pin a recent tested live-v3 commit through JitPack and freeze it for the contest. The legacy pin `7ecd7152ef` is a comparison point. Support an optional local Gradle composite build via `-PliveV3Path=…` with explicit substitutions where needed. Prefer adapting AutoAnalyst to public live-v3 APIs. Avoid an upstream change or fork unless a concrete correctness issue remains. Test plugin discovery in packaged distributions.
+
+Use finite timeouts for ordinary requests and independent connection and streaming policies for NDJSON. Expose frames as Kotlin `Flow`. Share retry and backoff code. Retry safe reads and idempotent writes with the same identity. Consumers decide the resume position and whether to reconstruct state. Propagate malformed data, ownership conflicts and retired generations to the caller. A received frame alone never advances durable progress.
+
+### Specification and clients
+
+Generate OpenAPI 3.1 from Ktor routes and Kotlin serialization models. Supply explicit schemas, examples and errors where inference is incomplete, especially for discriminated events, optional fields and custom serializers. Describe NDJSON endpoints and register individual frame schemas. Handwritten protocol guides explain ordering, reconnects, activation, failures and corrections. Serve the specification and locally bundled Swagger UI on the internal listener only.
+
+Generate and commit iCAT types with `openapi-typescript`. A Gradle task regenerates them and CI checks freshness. Keep browser HTTP and NDJSON handling handwritten. Verify serialized examples against both clients, including differences between omitted properties and explicit nulls. Define a lossless wire encoding for counters that could exceed JavaScript's safe integer range. Keep contract fixtures for durable events, snapshots and external CLICS messages. Automated OpenAPI compatibility comparisons can wait.
+
+## Configuration
+
+Keep contest configuration in a separate Git repository. Use Hoplite with typed YAML, strict key checking, Kotlin defaults and explicitly selected files. Each application reads `common.yaml` for the contest ID, API URL and time zone plus its own file. Resolve references relative to the referring file. Avoid implicit environment, system property or user-file overrides and general inheritance. Load once at startup. Operational flags such as `--rebuild-contest` are explicit.
+
+| File | Contents |
+|---|---|
+| `api.yaml` | Listeners, PostgreSQL, required workers, upstream file references and synchronization settings |
+| `cds/settings.json` | Native live-v3 source and plugin settings |
+| `cds/advanced.json` and optional additions | Ordered native tuning lists |
+| `workers/<id>.yaml` | Stable worker ID, scoreboard responsibility and typed rules with explicit `type` names |
+| `code-analyzer/analyzer.yaml` and referenced files | Backup source, repository, language extensions, keywords and team-specific decorations |
+| `recomputation/*.yaml` | Standalone job scope and settings |
+| `deployment/compose.yaml` | Contest deployment and enabled services |
+
+For example, the API can reference an existing ICPC Live configuration and add contest-specific overrides.
+
+```yaml
+ingestion:
+  settingsFile: cds/settings.json
+  credentialsFile: /run/secrets/cds-credentials.json
+  tuningFiles:
+    - cds/advanced.json
+    - cds/autoanalyst-overrides.json
+synchronization:
+  initialDataTimeout: 120s
+  inactivityTimeout: 10s
+  consistencyCheckInterval: 60s
+requiredWorkers: [main]
+```
+
+Use native live-v3 `CDSSettings.fromFile` and `TuningRule.listFromInputStream`. Concatenate zero or more tuning files in the listed order. Resolve `$creds.*` through the mounted credential JSON. Keep secrets outside Git, mount only the files each process needs and exclude secret values from logs, browser data, hashes and stored configuration. A plugin that parses successfully still needs a supported synchronization policy.
+
+Use explicit registries for rule factories, source capabilities and backup methods. Decouple configuration names from Kotlin class names. Each executable offers `validate-config` using its startup decoder. Report file and field paths, duplicate keys, unknown settings, invalid durations, missing references and conflicting assignments. Check worker coverage and ownership across files when available, then enforce ownership at registration. Check metadata-dependent settings when contest data is available. Distinguish unsupported optional features from invalid settings.
+
+Record the deployed configuration commit separately from deterministic hashes of effective tuning, per-rule settings, inference and operational settings. Include defaults and referenced content, normalize equivalent values, preserve meaningful ordering and ignore formatting and comments. A change to an unrelated file must not invalidate analytical work. Restart the affected component to apply file changes. Manual mappings and iCAT preferences take effect independently.
+
 ## Contest ingestion and visibility
 
 A contest can run entirely through a native `live-v3` CDS plugin. The common model must work without CLICS endpoints, original judgement objects, source files or upstream resume tokens. Adapters declare the data and synchronization mechanisms they support. A worker can skip a rule whose prerequisites are unavailable. Missing inputs for an individual observation must remain distinguishable from a completed negative analysis.
 
 | Input | Evidence that the initial load is ready |
 |---|---|
-| CLICS HTTP | Compatibility with a fixed REST target as described below |
-| Full-reload plugin, such as PCMS or Codeforces in the pinned library | First successful complete load processed, preserving the load boundary before flattening updates |
-| Finite local NDJSON | End of input |
+| CLICS HTTP | Unmodified live-v3 flow compatible with a fixed REST target as described below |
+| Full-reload plugin such as PCMS or Codeforces | First successful complete `loadOnce()` result processed, preserving the load boundary before flattening updates |
+| Finite local NDJSON | End of input for ordinary non-emulated replay |
 | Other incremental plugin | An explicit adapter-specific completion policy |
 
-A full-reload plugin compares subsequent polls with existing state and emits changes within the same generation. A failed poll is retried. A new generation is unnecessary for each poll.
+Compare subsequent full loads with existing state and emit changes within the same generation. Retry failed polls. Reject unsupported configurations explicitly, including incremental adapters without a completion policy.
+
+The durable input is the sequence of visibility-safe normalized updates observed through live-v3. Each submission carries its effective pending or judged result. Preserve observed changes such as AC followed by WA. Do not store individual CLICS judgement objects or expose a separate judgement collection. A transition coalesced before delivery may be unknowable. A worker cannot treat missing historical context as a negative evaluation.
 
 ### Tuning and freeze
 
@@ -104,8 +171,8 @@ A **generation** is one reconstruction of a contest under a fixed tuning configu
 
 | Situation | Behavior |
 |---|---|
-| Ordinary API restart | Restore committed state and upstream cursor, resume where supported and reconcile duplicates or uncertainty. Preserve durable feed positions. |
-| Upstream restart or inconsistent replay | Stage a replacement when the active state cannot be safely reconciled. Avoid applying historical intermediate states to readers. |
+| Ordinary API restart | Restore committed state and durable AutoAnalyst positions. Reconnect through live-v3, synchronize privately and reconcile against the active generation before exposing changes. An unchanged restart need not create a generation. |
+| Transparent upstream restart during live operation | Let live-v3 reconnect. Suppress unchanged effective updates, report persistent discrepancies and leave any forced rebuild to the operator. |
 | Forced startup rebuild, e.g. `--rebuild-contest` | Reconstruct from the configured source even when stored contest state is wrong. Previous counts and IDs are diagnostic only. |
 | Worker restart | Restore that worker from the existing generation log. |
 | Rule fix or inference change | Recompute the affected analysis independently of contest ingestion. |
@@ -114,14 +181,28 @@ During a rebuild, readers continue to see the last known good state where possib
 
 ### CLICS replay compatibility
 
-The [CLICS 2023-06 event feed](https://ccs-specs.icpc.io/2023-06/contest_api#event-feed) permits duplicate, reordered and coalesced updates. A `since_token` request can return extra events or HTTP 400. Upstream tokens belong to ingestion alone. The standard has no general marker for the end of an ongoing contest's replay prefix.
+The [CLICS 2023-06 event feed](https://ccs-specs.icpc.io/2023-06/contest_api#event-feed) permits duplicate, reordered and coalesced updates. There is no general marker for the end of an ongoing contest's replay prefix. The [reviewed live-v3 loader](https://github.com/icpc/live-v3/blob/fa479186e1f7308df26668319b12ba505f26771d/src/cds/plugins/clics/src/main/kotlin/org/icpclive/cds/plugins/clics/ClicsDataSource.kt#L64-L105) normally waits for a one-second gap before emitting accumulated state. Its public flow has no preload completion frame. A pause may release partial state and sustained traffic may delay the first update.
 
-1. Connect to the event feed and build staged state. Fetch a fixed target from the required REST resources, including contest state, teams, problems, submissions and judgements. Include updates processed while those requests were in flight.
-2. Compare resource IDs and normalized contents. A demonstrably later state can satisfy a target, for example the same pending judgement completing. A later judging timestamp alone does not establish a newer revision. Additional objects are allowed.
-3. Require compatibility **simultaneously** across the target, with mandatory references resolved. Reopen a discrepancy if a later update invalidates an earlier match. Neither counts nor a missing object in partial replay establish completeness or deletion.
-4. Once the target exists, start the configurable inactivity timer (default `10s`). Reset it on a change to reconstructed state. Ignore duplicate no-ops and keepalives. If still incompatible after the interval, log the outstanding IDs and safe differences, leave the candidate inactive and **terminate the API process with an error**. The timer does not apply to normal live operation or full-reload polling.
+1. Start consuming the native flow privately. In parallel, fetch one fixed REST target covering contest state, teams, problems, submissions and effective results. Project judgements into the same visible result per submission as [live-v3](https://github.com/icpc/live-v3/blob/fa479186e1f7308df26668319b12ba505f26771d/src/cds/plugins/clics/src/main/kotlin/org/icpclive/cds/plugins/clics/ClicsModel.kt#L178-L216). Include updates processed while the requests were in flight.
+2. Compare IDs and normalized values before presentation and scoring overrides. A demonstrably later state can satisfy a target, for example the same pending submission completing. A later judging timestamp alone does not establish a newer revision. Additional objects are allowed.
+3. Require compatibility **simultaneously** across the target, with mandatory references resolved. Reopen a discrepancy if a later update invalidates an earlier match. Counts, silence and a missing object in partial replay cannot establish completeness or deletion. Once compatible, establish the worker boundary below. Never wait for a second quiet period.
 
-Compatibility is an operating assumption about supported sources. CLICS gives no such guarantee. Separate REST responses can describe different moments. A replay might never contain some observed intermediate state, or might briefly match and later diverge. Silence never proves success. Unrelated changes can postpone the timeout indefinitely, so expose the outstanding discrepancies and elapsed time. This policy has no automatic REST retargeting or operator approval step.
+Two configurable failure timers apply to CLICS startup and rebuilds.
+
+| Timer | Default | Failure condition |
+|---|---|---|
+| Initial data | `120s` | No first live-v3 contest update since starting the flow. Raw preload progress is invisible. |
+| Synchronization inactivity | `10s` | After both the first update and fixed target are available, state is still incompatible and there has been no state-changing update for the interval. Ignore duplicates and keepalives. |
+
+On either timeout, record a safe diagnostic with the phase, elapsed time and available discrepancies, keep the candidate inactive and **terminate the API with an error for immediate investigation**. Do not automatically restart, retarget or activate. Neither timer applies to ordinary live operation or full-reload polls.
+
+Compatibility is an operating assumption. Separate REST responses may describe different instants. A replay may never contain an observed intermediate state, or may briefly match and then diverge. Unrelated changes can postpone the inactivity timeout indefinitely. Expose outstanding discrepancies and elapsed time.
+
+### Live consistency checks
+
+During live CLICS operation, periodically reuse the REST comparison with a fresh target (suggested interval `60s`). Compare both directions for persistent extra or missing objects as well as differing effective results. Allow concurrent additions and time for the stream to catch up. Distinguish failed REST requests from actual differences. Report persistent differences through structured logs, the status API and iCAT. **An operator decides whether to rebuild.** Never infer deletions, terminate the API, retarget an in-progress startup or start a replacement generation just from a periodic check.
+
+The [HTTP retry loop](https://github.com/icpc/live-v3/blob/fa479186e1f7308df26668319b12ba505f26771d/src/cds/plugins/clics/src/main/kotlin/org/icpclive/cds/plugins/clics/ClicsDataSource.kt#L157-L176) can reconnect without notifying AutoAnalyst. The model and seen tokens can survive. Reused tokens may hide changes and omitted objects may linger. Historical intermediate states may reach live rules before a periodic check detects anything. A transient wrong announcement is possible even if the next comparison succeeds. Preserve publication history and correct affected claims through reconciliation. The public flow offers no durable upstream cursor or reliable reconnect boundary.
 
 ### Activation boundary
 
@@ -272,6 +353,10 @@ Replace the latest snapshot per generation atomically. Accept identical retries 
 
 Team backup collection and Git remain separate from contest ingestion. The analyzer detects language, file modifications, editor autosaves and line changes. A useful observation may have no Git diff. Persist raw observations independently of problem attribution and contest generation.
 
+Run one Kotlin process with independent collection and analysis coroutine loops. Support CDS backup downloads, local directory capture and simulation from recorded Git history. Use native Git through argument-based subprocess calls. Preserve the last successful team snapshot on failed fetch or extraction. Commit a structured manifest of capture time, file paths, sizes, modification times and autosave evidence alongside contents. Git alone loses filesystem timestamps.
+
+Collection continues through API outages and slow analysis. Process immutable commits in order, diff explicit revisions and retain the last acknowledged position so restart can drain pending history. No broker is needed. A standalone scan must not recount a historical diff. Extract observations separately from the initial deterministic inference engine. Future source matching or AI analysis can propose revisions independently.
+
 ### Observation batches
 
 Submit transactional, idempotent batches identified by `(contestId, collectionSource, batchId)`. The Git collector uses a commit hash as its batch ID and retains the tag for revision links. A standalone scan supplies a stable ID of its own. The collector retains unacknowledged batches for retry. The following example uses `PUT /edit-batches/{batchId}`.
@@ -337,7 +422,7 @@ Count distinct editing teams in a bucket independently from edits and changed li
 The timeline uses contest time with a stable tie-breaker. If an inference recorded at 01:00 identifies the file edited at 00:15, the corrected attribution appears at 00:15. Clients discover the change through a new analysis feed event. A historical time cursor alone cannot discover such a correction.
 
 - Show the current interpretation of each observation. Keep identities and accessible revision history, including human edits and mapping changes.
-- Preserve actual submission and judgement transitions, including observed rejudgements. A real AC followed by WA is distinct from an erroneous analytical claim.
+- Preserve observed submission and effective verdict transitions, including rejudgements. A real AC followed by WA is distinct from an erroneous analytical claim.
 - Show verified and explicitly marked unverified commentary. Hide retracted commentary by default and allow `includeRetracted=true`. Show the latest corrected version with revision metadata. Internal operational events do not belong in the ordinary timeline.
 - Individual history is available by identity. Arbitrary reconstruction of the entire timeline as known at a previous wall-clock time or feed sequence is outside this contract.
 
@@ -377,18 +462,51 @@ The cursor remains valid across ordinary API restarts and generation replacement
 
 External commentary tokens have their own durable ordering. A valid `since_token` resumes the CLICS feed with at least the changes since that token. Reject an unusable token with HTTP 400. Reconnecting external clients can see an event more than once. A retry of an unchanged analytical result must never create an additional external event.
 
+## iCAT workspaces
+
+Build a React and TypeScript single-page application with Vite. Use declarative React Router routes under `/icat/contests/{contestId}/`, including ordinary pages for teams, problems, submissions, commentary, scoreboards, files, activity, timelines and status. Use stable IDs and shareable query filters. Preserve links, new tabs, browser history, scroll positions and drafts. One analysis feed per tab survives route and panel changes. No cross-tab worker is required.
+
+**The workspace is composed of independently configured panels.** Use FlexLayout for IDE-style docking. Render presets and saved workspaces with the same components. Give each panel a stable instance ID. Persist a versioned workspace containing the library's layout model and separate iCAT panel configurations. Keep geometry independent of data and interaction state. Standalone pages can use the same components.
+
+| Preset | Initial arrangement |
+|---|---|
+| Classic overview | High priority above all entries on the left, human commentary above important submissions on the right |
+| Two columns | Important events and human commentary side by side |
+| Scoreboard and commentary | Standings alongside selected feeds |
+| Activity | Editing activity and related contest events |
+
+Preserve the classic filters. High priority means priority ≤ 0. Important submissions are automatic items with a submission and priority ≤ 2. Important events combine the two. Support independent filtering, sorting, pinning and pausing. Pausing freezes one panel's presentation while ingestion continues. Resume without losing the reading position. Support adding, removing, moving, resizing, tabbing and maximizing panels, named local layouts and reset to presets. Locking and layout import/export are desirable. Linked panels, managed floating windows and server-side sharing can wait.
+
+| State | Owner and lifetime |
+|---|---|
+| Normalized contest resources, synchronization status, cursor and outstanding invalidations | Zustand in memory. A TypeScript synchronizer outside React applies the feed and batches rendering during replay. |
+| Activity, history, detailed evidence and other parameterized reads | TanStack Query as needed, invalidated by scoped changes. Avoid two authoritative copies of the same resource. |
+| Named workspaces, preferences and analyst display name | Separate Zustand store with selective `localStorage` persistence |
+| Drafts, pinned items and temporary panel state | Interaction state scoped to contest and tab, with `sessionStorage` for reload survival |
+| Transient component state | Local React state |
+
+Use Mantine controls, CSS Modules, shared CSS variables and container queries. Favor compact layouts, tabular numbers, keyboard interaction, consistent problem colors, text or icons alongside verdict colors, and light and dark themes. Use TanStack Table for general tables and a semantic HTML scoreboard where simpler. Local sorting never changes official ranks. Introduce TanStack Virtual only for lists that need it.
+
+Use Apache ECharts for interactive charts. Preserve horizontal zoom, panning, tooltips and links from activity bars and submission markers to relevant teams or submissions. Keep zoom and selection through incoming updates and resize charts when a panel becomes visible or changes size. Bundle assets locally. Consider custom SVG or D3 only for a demonstrated gap.
+
 ## PostgreSQL and artifacts
 
-PostgreSQL is the sole database. Use transactional storage, explicit relationships, scoped uniqueness and a traceable origin for every write. Stable identifiers and references must survive a change of generation.
+PostgreSQL is the sole database. Use Jdbi with parameterized SQL, JDBC and HikariCP inside `api`. Keep blocking work off Ktor's event loop. Domain operations define transaction boundaries across persistence functions. Use explicit relationships, scoped uniqueness and a traceable origin for every write. Stable identifiers and references must survive a change of generation.
 
 | Scope | Retained state |
 |---|---|
 | Contest | Analyst notes, logical commentary identities and revisions, external events, analysis feed, edits, file decisions, source references, rule ownership and job history |
-| Generation | Tuned input history, visibility-safe original metadata, configuration revision, upstream cursor, current state, latest scoreboard and worker checkpoints |
+| Generation | Tuned input history, visibility-safe original metadata, configuration revision, AutoAnalyst sequence, current state, latest scoreboard and worker checkpoints |
 | Rule evaluation or job | Subject, dependencies, input boundary, rule version and settings, session or job ID, staged outputs and accepted outcome history |
 | Artifact | Immutable bytes, content hash, size and media type, referenced by contest-scoped records |
 
 Keep frequently queried IDs and times in relational columns. Versioned event payloads and variable analytical evidence fit `JSONB`. PostgreSQL [range constraints](https://www.postgresql.org/docs/current/rangetypes.html#RANGETYPES-CONSTRAINT) can prevent overlaps within each current mapping layer. [Partial unique indexes](https://www.postgresql.org/docs/current/indexes-partial.html) can enforce one active generation, one live rule owner and one current revision in their respective scopes. Physical schema and partition choices remain separate from these invariants.
+
+### Schema lifecycle
+
+Start each contest or rehearsal with an empty database. Keep a single canonical `schema.sql` on `master`. No incremental migrations live there. Initialize an empty database once and establish its Flyway baseline. On a contest branch keep that starting schema fixed and add forward-only numbered SQL migrations. At API startup validate the history and apply pending migrations automatically before serving requests. Stop on failure. Never reset data as a startup or repair strategy.
+
+Before bringing general changes back to `master`, fold the contest migrations into the canonical schema and compare a fresh database with an upgraded one. Keep the contest branch for reopening its database. No legacy MySQL importer is planned. Schema upgrades, payload evolution and contest reconstruction are separate operations.
 
 ### Binary storage
 
@@ -401,6 +519,47 @@ Code Analyzer retains backup history in Git. Keep repository, commit and path re
 Retain meaningful history indefinitely by default, including retired generation logs and tuning, feed events, edits, overrides, commentary revisions, analytical outcomes and their referenced inputs. Keeping only the latest scoreboard per generation, current checkpoints and latest heartbeat avoids collecting redundant operational history. Preserve interrupted jobs until resumed or explicitly discarded. Completed job metadata outlives redundant staging copies.
 
 Make storage attributable to contests, generations, rules, sessions and jobs. A runaway rule can also fill shared feed tables. Generation-aware storage and partitioning of high-volume data where appropriate make targeted cleanup feasible. **No dedicated maintenance mode or cleanup CLI is required.** During exceptional downtime an operator or AI agent can use [the PostgreSQL recovery runbook](generation-recovery.md), with existing application code for replay and reconciliation. Retention does not replace backups.
+
+## Deployment and updates
+
+The standard installation is a single server running Docker Compose. Mount independently replaceable Gradle application distributions into stable runtime images. Include native Git in the Code Analyzer runtime. PostgreSQL is containerized by default, with an external instance possible through configuration. API and main Katalyzer form the core application. Compose profiles add Code Analyzer and expensive workers. Workers on other machines connect over HTTP. Keep native distributions runnable outside Docker.
+
+Give each rehearsal and contest its own Compose project and host directory. Separate configuration, secrets, PostgreSQL data, team Git history, logs, web assets and application releases. Leave prior installations intact. Boot only the designated active installation. Expose listeners deliberately on authorized networks. Keep database access private and restrict privileged internal routes, including submission files, to their intended consumers.
+
+### Packaging and delivery
+
+Gradle provisions pinned Node.js for the npm build with a committed lockfile. Backend-only tests need no frontend build. Frontend developers can run Vite with an API proxy. In production Ktor serves an external static directory under `/icat/` on the internal listener. Return the SPA entry point for frontend navigation only. Missing assets and unknown API routes retain their errors. Contest data comes from runtime API calls. No Node.js runtime or separate web server is required.
+
+CI and local builds use the same tasks for individual archives and a complete bundle. Ship runtime images separately for offline installation. Include deployment tooling, example configuration, checksums and a manifest. Record full Git revisions of the application, live-v3 and applied contest configuration. Use release tags for official releases. Preserve deployed commits with Git references. Prepare and verify an offline build environment before a contest.
+
+1. A small deployment script checks clean committed inputs, artifact identity, checksums and configuration before interruption. This includes a local live-v3 checkout when used. No push or CI round trip is required for a local contest fix.
+2. Prepare a new versioned directory under `applications/<component>/`. Mount its parent read-only. Gracefully stop only the affected JVM process, switch `current` atomically, start it and verify the revision, health and progress. Preserve the previous distribution.
+3. For iCAT, publish hashed assets before replacing the revalidated HTML entry point. Retain older assets for open tabs. No API restart is needed.
+4. Rollback is explicit. Check schema, configuration and data compatibility first. Switching binaries cannot undo erroneous commentary or restore missing state. Use scoped recomputation or an operator-triggered rebuild where necessary.
+
+## Monitoring and failure handling
+
+Use structured JSON logs with rotation in production and readable local output in development. Include stable event names, timestamps, component and configuration revisions, contest, generation, sequence, worker session, rule and subject where relevant. Exclude credentials, hidden verdicts and privileged contents, including in upstream error diagnostics.
+
+Expose liveness, readiness and progress independently through internal health and status resources. The API accepts worker connections before generation activation. A quiet contest is normal. iCAT displays status and a persistent connection warning even when the API cannot serve diagnostics.
+
+| Area | Useful evidence |
+|---|---|
+| Ingestion | Last observed update or successful poll, active and staged generations, timeout phase, REST check results, discrepancy age and buffered input |
+| Analysis | Worker heartbeat, ownership, contiguous progress, lag, pending and failed work, scoreboard revision and unusual output growth by rule |
+| Collection | Last successful capture by team, failures, latest Git commit, acknowledged batch and backlog |
+| Storage and releases | Running revisions, database, artifact and repository growth, disk headroom and recent errors where observable |
+
+Report only observable connection state. A recent update cannot prove that a transparent upstream connection is still healthy. Use logs and inspection of the host when the API is unavailable. There is no independent watchdog, Prometheus deployment, notification integration or automatic remediation in the initial design.
+
+| Failure or operation | Policy |
+|---|---|
+| Temporary network or database interruption | Retry recoverable operations with backoff. Clients reconnect independently. Continue Git capture where possible. |
+| Process exits | Configure per service. Default applications and finite jobs to `restart: "no"` and PostgreSQL to `unless-stopped`. Preserve distinct exit reasons for operators. |
+| Synchronization timeout, invalid configuration or failed migration | Stop with diagnostics for immediate investigation. Never mask these failures with a restart loop. |
+| Planned shutdown | Handle SIGTERM with a configurable grace period (initially 30 seconds). Finish or roll back writes, checkpoint only durable work and retain pending captures. Abrupt termination must remain recoverable. |
+
+Automated backup and restore tooling is deferred. Keep PostgreSQL and Git accessible for independent backup. Without recoverable copies, losing the host can permanently lose notes, overrides, edit evidence and publication history. The [manual recovery runbook](generation-recovery.md) assumes the operator verifies available recovery sources before destructive work.
 
 ## Deployment scale and optional goals
 
@@ -415,6 +574,8 @@ The reference deployment runs on one server. A typical five-hour contest has abo
 
 ## Compatibility and design limits
 
+Internal compatibility covers a single contest. Keep deployed clients, event readers, migrations and configurations usable across contest-day patches, coordinating upgrades when a breaking change is unavoidable. Between contests, internal formats may change and layouts may reset. Reopen old installations with their matching revisions. Preserve the external CLICS contract across contests.
+
 The [contest replay test](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/README.md) documents observable behavior at the [PR #68 baseline](https://github.com/icpc-live/autoanalyst/pull/68). Its MySQL, PHP and table assertions describe the existing application. The durable requirements are correct first-solve commentary, WA/AC history, rankings and penalties, team and problem navigation, visible editing activity, and an analyst note reaching both the live stream and commentary reads. In the fixture, South leads after solving A at minute 7. North solves at minute 12 with a 20-minute penalty.
 
 The [existing scoreboard client](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/katalyze/src/main/resources/web/scores.js) uses `/icat/api/scoreboard` and `/icat/api/teams` through [Apache](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/apache.conf). Preserve these consumers through compatibility responses or an explicit client change. Account for the optional `/edit_activity/{id}` caller and its legacy estimate separately. The public commentary contract remains fixed regardless of the upstream source.
@@ -422,7 +583,7 @@ The [existing scoreboard client](https://github.com/icpc-live/autoanalyst/blob/7
 The following details remain open. They do not change the ownership or consistency decisions above.
 
 - Exact internal wire schemas, endpoint names, ports, compatibility routing and error responses.
-- Completion policies for incremental adapters without a reliable boundary, and any policy beyond the specified CLICS inactivity timeout.
+- Completion policies for other incremental adapters, and how long a live REST discrepancy must persist before escalation.
 - Per-rule defaults for historical recomputation after version changes, and revision semantics for re-extracting observations from an existing batch.
 - Exact physical partitioning, deployment-specific emergency SQL and recovery of a damaged shared feed if a full replay baseline cannot be preserved.
 
