@@ -10,7 +10,7 @@ Read the [v3 design](docs/autoanalyst-api-design.md) for system behavior and the
 
 ## Build and verification
 
-Use JDK 21 and the repository Gradle wrapper. Run focused tests while editing, then the relevant [root checks](docs/implementation-plan.md#build-and-ci) as they become available. Use `./gradlew check` for full verification and `./gradlew build` for distributions. Keep tests deterministic with local feeds, disposable PostgreSQL and temporary repositories.
+Use JDK 21 and the repository Gradle wrapper. Follow the [shared build conventions](README.md#build) when adding modules and dependencies. Run focused tests while editing, then the relevant [root checks](docs/implementation-plan.md#build-and-ci) as they become available. Use `./gradlew check` for full verification and `./gradlew build` for distributions. Keep tests deterministic with local feeds, disposable PostgreSQL and temporary repositories.
 
 Use the [reference contest](tests/e2e/contest.ndjson) for replay tests. Inspect its original assertions with `git show 7753fa6:tests/e2e/test_contest.py`. Consult the [legacy test instructions](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/README.md) only in a separate legacy checkout.
 
