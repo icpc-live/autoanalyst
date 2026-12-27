@@ -209,6 +209,8 @@ Two configurable failure timers apply to CLICS startup and rebuilds.
 
 On either timeout, record a safe diagnostic with the phase, elapsed time and available discrepancies, keep the candidate inactive and **terminate the API with an error for immediate investigation**. Do not automatically restart, retarget or activate. Neither timer applies to ordinary live operation or full-reload polls.
 
+The [HTTP implementation](../README.md#follow-a-clics-server) also fails startup if the fixed target cannot be fetched. It ignores the native loader's initial placeholder metadata. Until M2 seals an activation boundary, each worker replay reads through the committed head captured at request time. New batches advance that head transactionally under a generation, tuning and expected-position check.
+
 Compatibility is an operating assumption. Separate REST responses may describe different instants. A replay may never contain an observed intermediate state, or may briefly match and then diverge. Unrelated changes can postpone the inactivity timeout indefinitely. Expose outstanding discrepancies and elapsed time.
 
 ### Live consistency checks

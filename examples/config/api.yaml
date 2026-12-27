@@ -16,3 +16,8 @@ database:
 ingestion:
   settingsFile: cds/settings.json
   tuningFiles: []
+
+synchronization:
+  initialDataTimeout: 120s
+  inactivityTimeout: 10s
+  consistencyCheckInterval: 60s

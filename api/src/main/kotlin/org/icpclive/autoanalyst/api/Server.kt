@@ -14,12 +14,18 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-internal fun serve(config: Configuration, database: Database, store: GenerationStore) {
+internal fun serve(config: Configuration, database: Database, store: GenerationStore, follow: (suspend () -> Unit)? = null) {
     val ready = AtomicBoolean(false)
-    val stopped = CountDownLatch(2)
+    val stopped = CompletableDeferred<Unit>()
+    val listeners = AtomicInteger(2)
 
     fun start(name: String, address: Listener, routes: Application.() -> Unit) {
         val server = embeddedServer(Netty, configure = {
@@ -34,10 +40,10 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
             monitor.subscribe(ApplicationStopPreparing) { ready.set(false) }
             monitor.subscribe(ApplicationStopped) {
                 log.atInfo().addKeyValue("listener", name).log("listener_stopped")
-                synchronized(stopped) {
+                if (listeners.decrementAndGet() == 0) {
                     // During SIGTERM the JVM waits for Ktor's hooks, not the main thread.
-                    if (stopped.count == 1L) database.close()
-                    stopped.countDown()
+                    database.close()
+                    stopped.complete(Unit)
                 }
             }
             routes()
@@ -51,14 +57,14 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
     }
 
     start("internal", config.api.internal) {
-        install(ContentNegotiation) { json() }
+        install(ContentNegotiation) { json(Json) }
         routing {
             contestApi(config.common.contestId, database, store)
             get("/health/live") {
                 call.respondText("live", ContentType.Text.Plain)
             }
             get("/health/ready") {
-                if (ready.get() && database.available()) {
+                if (ready.get() && store.progress.ready && database.available()) {
                     call.respondText("ready", ContentType.Text.Plain)
                 } else {
                     call.respondText("unavailable", ContentType.Text.Plain, HttpStatusCode.ServiceUnavailable)
@@ -77,5 +83,9 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
         .log("api_started")
 
     // Each embedded server owns a JVM shutdown hook and drains its own connections.
-    stopped.await()
+    runBlocking {
+        val task = follow?.let { launch(Dispatchers.IO) { it() } }
+        stopped.await()
+        task?.cancel()
+    }
 }

@@ -20,12 +20,19 @@ internal data class DatabaseConfig(
     val port: Int = 5432,
 )
 
+internal data class SynchronizationConfig(
+    val initialDataTimeout: Duration = Duration.ofSeconds(120),
+    val inactivityTimeout: Duration = Duration.ofSeconds(10),
+    val consistencyCheckInterval: Duration = Duration.ofSeconds(60),
+)
+
 internal data class ApiConfig(
     val internal: Listener = Listener(8100),
     val external: Listener = Listener(8099),
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
     val database: DatabaseConfig,
     val ingestion: IngestionConfig? = null,
+    val synchronization: SynchronizationConfig = SynchronizationConfig(),
 )
 
 internal class Secret(val value: String) {
@@ -60,6 +67,17 @@ internal fun loadConfiguration(directory: Path): Configuration {
     }
 
     val api = readYaml<ApiConfig>(apiFile)
+    with(api.synchronization) {
+        for ((name, duration) in mapOf(
+            "initialDataTimeout" to initialDataTimeout,
+            "inactivityTimeout" to inactivityTimeout,
+            "consistencyCheckInterval" to consistencyCheckInterval,
+        )) {
+            if (duration < Duration.ofMillis(1) || duration > Duration.ofMillis(Long.MAX_VALUE)) {
+                throw ConfigError("$apiFile: synchronization.$name must be at least 1ms and fit in milliseconds")
+            }
+        }
+    }
     fun validateAddress(field: String, host: String, port: Int) {
         if (host.isBlank()) throw ConfigError("$apiFile: $field.host must not be blank")
         if (port !in 1..65535) throw ConfigError("$apiFile: $field.port must be between 1 and 65535")

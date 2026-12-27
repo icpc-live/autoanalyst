@@ -83,7 +83,8 @@ internal fun verifyContract(baseUrl: String) {
             assertEquals("#/components/schemas/$type", content.at("schema", "\$ref").jsonPrimitive.content)
             assertEquals(example, content.at("examples").jsonObject.values.single().at("value"))
             val schema = spec.at("components", "schemas", type)
-            assertEquals(example.jsonObject.keys, schema.at("properties").jsonObject.keys)
+            val optional = if (type == "ContestStatus") setOf("synchronization") else emptySet()
+            assertEquals(example.jsonObject.keys + optional, schema.at("properties").jsonObject.keys)
             assertEquals(example.jsonObject.keys, schema.at("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
         }
         response("200", "ContestStatus", healthy)

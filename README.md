@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can stage a finite CLICS replay in PostgreSQL and stream it to workers. Standings, activation and live ingestion are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, stage a generation in PostgreSQL and stream it to workers. Standings and activation are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -45,7 +45,7 @@ api/build/install/api/bin/api serve --config /path/to/contest
 
 Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
 
-Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. For now it accepts one local CLICS file without emulation or previous days. Keep the file unchanged during startup.
+Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. Use one CLICS source without emulation or previous days. Keep local files unchanged during startup.
 
 - `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. Offline configuration validation also supports HTTP CLICS, Codeforces (`cf`) and PCMS (`pcms`) settings.
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
@@ -78,9 +78,21 @@ curl http://127.0.0.1:8100/api/v1/contests/practice/status
 
 The status response stays readable during a database outage and reports `databaseAvailable: false`. A different contest ID returns HTTP 404 with code `contest_not_found`. Status, documentation and worker routes are internal only.
 
+### Follow a CLICS server
+
+For CLICS 2023-06 over HTTP, use the contest API root as `source` and omit the local file overrides in `cds/settings.json`.
+
+```json
+{"type":"clics","feeds":[{"source":"https://example.invalid/api","contestId":"practice","feedVersion":"2023_06"}]}
+```
+
+The API opens the native event feed while fetching one REST target from `/contests/{contestId}` and its `state`, `teams`, `problems`, `judgement-types`, `submissions` and `judgements` resources. While synchronizing, `/health/ready` returns 503, discovery returns an empty list and `/status` reports progress in `synchronization`. A failed initial target request or [startup timeout](docs/autoanalyst-api-design.md#clics-replay-compatibility) stops the process for investigation. Configure `initialDataTimeout` (120s), `inactivityTimeout` (10s) and `consistencyCheckInterval` (60s) in [api.yaml](examples/config/api.yaml).
+
+During live operation, status reports discrepancy counts, a sample of affected resources and the age of the mismatch. `persistent` counts resources differing in consecutive successful checks. `requestFailed` distinguishes a failed REST check. Check the upstream server and feed before deciding whether to rebuild. Live diagnostics never trigger an automatic rebuild. An explicit thaw allows a fresh REST read to reconcile previously hidden results.
+
 ### Replay a staged generation
 
-At startup, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. This step never activates standings or publishes commentary.
+For local files, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. This step never activates standings or publishes commentary.
 
 `GET /generations` lists the newest generation first. Use the `id` of the `staged` entry in both following requests. This example assumes a fresh database.
 
@@ -92,6 +104,8 @@ curl -N "$base/generations/1/event-feed?after=2"
 ```
 
 The `application/x-ndjson` feed starts at sequence 1 by default. `after` skips positions through the last applied sequence. [Update frames](api/src/test/resources/contracts/v1/worker-run.json) carry a complete resource replacement. The [final marker](api/src/test/resources/contracts/v1/sync-complete.json) repeats the generation's `throughSequence` and closes this finite stream. An end-of-file before the marker is a failed replay. A cursor at the boundary returns the marker alone. Invalid or future cursors return HTTP 400, unknown generations 404 and aborted feeds 410.
+
+Each request captures a fixed, committed upper sequence, including for a connected source. To read later updates, reconnect at the last applied position. The shared worker activation boundary comes in M2.
 
 The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Runs submitted at or after the effective freeze stay pending until the source explicitly reports thaw. The API then re-reads the file for the current verdicts. Finalization alone leaves these runs pending.
 

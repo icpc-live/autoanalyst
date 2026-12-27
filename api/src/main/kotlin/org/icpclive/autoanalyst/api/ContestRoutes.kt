@@ -31,11 +31,11 @@ internal fun Route.contestApi(contestId: String, database: Database, store: Gene
                 call.respond(HttpStatusCode.NotFound, unknownContest)
                 return@get
             }
-            call.respond(ContestStatus(contestId, database.available()))
+            call.respond(ContestStatus(contestId, database.available(), store.progress.status()))
         }.describe {
             operationId = "getContestStatus"
             summary = "Read contest service status"
-            description = "Status remains available during a database outage."
+            description = "Status includes synchronization progress for connected sources and remains available during a database outage."
             parameters {
                 path("contestId") {
                     description = "Configured contest identifier"

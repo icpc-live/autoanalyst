@@ -131,6 +131,14 @@ class ConfigurationTest {
         rejected("settings.json", "ingestion.settingsFile")
     }
 
+    @Test
+    fun rejectsNonPositiveSynchronizationIntervals() {
+        for (field in listOf("initialDataTimeout", "inactivityTimeout", "consistencyCheckInterval")) {
+            api.writeText("$database\nsynchronization: {$field: 0s}")
+            rejected("api.yaml", "synchronization.$field")
+        }
+    }
+
     private fun rejected(file: String, field: String) {
         val error = assertFailsWith<ConfigError>("Expected failure for $field") { loadConfiguration(directory) }
         val message = error.message.orEmpty()

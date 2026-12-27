@@ -1,12 +1,16 @@
 package org.icpclive.autoanalyst.api
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.Result
+import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
@@ -281,6 +285,124 @@ class ApiProcessTest {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
             assertEquals(2, process.exitValue(), logs)
             assertContains(logs, "settings.json")
+        }
+    }
+
+    private fun httpInput(fixture: ClicsFixture, timers: String) {
+        directory.resolve("settings.json").writeText(
+            """{"type":"clics","feeds":[{"source":"${fixture.url}","contestId":"practice"}]}""",
+        )
+        api.appendText("\ningestion: {settingsFile: settings.json}\nsynchronization: {$timers}")
+    }
+
+    private suspend fun awaitCondition(predicate: suspend () -> Boolean) {
+        try {
+            withTimeout(12_000) {
+                while (!predicate()) delay(40)
+            }
+        } catch (e: Exception) {
+            throw AssertionError(logs, e)
+        }
+    }
+
+    @Test
+    fun httpTargetMustMatchSimultaneouslyAndLiveChecksAreDiagnostic() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        ClicsFixture().use { upstream ->
+            httpInput(upstream, "consistencyCheckInterval: 300ms")
+            val lines = upstream.lines
+            upstream.feed.addAll(lines.take(12))
+            val wrong = lines[11].replace("\"WA\"", "\"AC\"").replace("\"12\"", "\"18\"")
+            val restore = lines[11].replace("\"12\"", "\"19\"")
+            runApi("serve") { process ->
+                awaitStartup(process)
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        suspend fun sync() = requireNotNull(client.contestStatus("practice").synchronization)
+                        awaitCondition { sync().phase == "matching" }
+                        assertEquals(503, status(internal, "/health/ready"))
+                        assertTrue(client.generations("practice").isEmpty())
+                        upstream.feed.add(wrong)
+                        upstream.feed.addAll(lines.drop(12))
+                        awaitCondition { sync().sample == listOf("submission/101") }
+                        assertEquals(1, upstream.requests.get())
+                        assertTrue(client.generations("practice").isEmpty())
+                        upstream.feed.add(restore)
+                        awaitCondition { sync().phase == "live" }
+                        assertEquals(200, status(internal, "/health/ready"))
+                        val candidate = client.generations("practice").single()
+                        val frames = client.eventFeed("practice", candidate.id).toList().filterIsInstance<WorkerFrame.Update>()
+                        val changes = frames.map { it.data }.filterIsInstance<Run>().filter { it.id == "101" }
+                        assertEquals(listOf("WA", "AC", "WA"), changes.map { (it.result as Result.Icpc).verdict.shortName })
+                        upstream.fail = true
+                        awaitCondition { sync().requestFailed }
+                        assertEquals(0, sync().persistent)
+                        upstream.rest = lines - lines[11] + wrong
+                        upstream.fail = false
+                        awaitCondition { sync().persistent == 1 }
+                        assertEquals(candidate, client.generations("practice").single())
+                        upstream.feed.add(wrong.replace("\"18\"", "\"20\""))
+                        awaitCondition { sync().discrepancies == 0 }
+                        assertEquals(candidate.throughSequence + 1, client.generation("practice", candidate.id).throughSequence)
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
+    fun httpThawReadsCurrentResultsWithoutRequiringAnotherStreamEvent() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        ClicsFixture().use { upstream ->
+            httpInput(upstream, "consistencyCheckInterval: 250ms")
+            api.writeText(api.readText().replace("settings.json}", "settings.json, tuningFiles: [tuning.json]}"))
+            directory.resolve("tuning.json").writeText(
+                """[{"type":"overrideContestSettings","name":"Tuned","freezeTimeSeconds":420}]""",
+            )
+            upstream.feed.addAll(upstream.lines)
+            runApi("serve") { process ->
+                awaitStartup(process)
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        awaitCondition { client.generations("practice").isNotEmpty() }
+                        val first = client.generations("practice").single()
+                        suspend fun runs(after: Long) = client.eventFeed("practice", first.id, after).toList()
+                            .filterIsInstance<WorkerFrame.Update>().map { it.data }.filterIsInstance<Run>()
+                        val hidden = runs(0).filter { it.contestTimeMs >= 420000 }
+                        assertEquals(2, hidden.size)
+                        assertTrue(hidden.all { it.result is Result.Pending && it.testedTimeMs == null })
+                        upstream.rest = upstream.lines.map { it.replace("\"ended\":", "\"thawed\":\"2024-04-18T15:01:00Z\",\"ended\":") }
+                        awaitCondition { client.generation("practice", first.id).throughSequence == first.throughSequence + 2 }
+                        assertEquals(listOf("AC", "AC"), runs(first.throughSequence).map { (it.result as Result.Icpc).verdict.shortName })
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
+    fun startupTimeoutsExitWithoutStaging() {
+        for (phase in listOf("initial_data", "matching")) {
+            val (internal, external) = ports()
+            configure(internal, external)
+            ClicsFixture().use { upstream ->
+                if (phase == "matching") upstream.feed.addAll(upstream.lines.take(12))
+                val initial = if (phase == "matching") "8s" else "500ms"
+                httpInput(upstream, "initialDataTimeout: $initial, inactivityTimeout: 400ms")
+                runApi("serve") { process ->
+                    assertTrue(process.waitFor(16, TimeUnit.SECONDS), logs)
+                    assertEquals(1, process.exitValue(), logs)
+                    assertContains(logs, "synchronization_timeout")
+                    assertContains(logs, phase)
+                    assertFalse("generation_staged" in logs)
+                }
+            }
         }
     }
 

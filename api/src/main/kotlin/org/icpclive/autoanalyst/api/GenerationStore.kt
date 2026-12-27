@@ -18,6 +18,8 @@ private fun ResultSet.generation() = Generation(
 )
 
 internal class GenerationStore(private val database: Database, private val contestId: String, private val tuning: Tuning = Tuning()) {
+    val progress = Progress()
+
     suspend fun generations(): List<Generation> = database.transaction { handle ->
         handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest ORDER BY id DESC")
             .bind("contest", contestId)
@@ -50,6 +52,30 @@ internal class GenerationStore(private val database: Database, private val conte
         ).bind("contest", contestId).bind("size", events.size)
             .bind("tuning", tuning.json).bind("hash", tuning.hash).map { row, _ -> row.generation() }.one()
 
+        insert(handle, generation.id, 0, events)
+        generation
+    }
+
+    // Fence each append on both generation identity and the expected log head.
+    suspend fun append(generation: Generation, changes: List<Observation>): Generation {
+        if (changes.isEmpty()) return generation
+        return database.transaction { handle ->
+            val updated = handle.createQuery(
+                """
+                UPDATE generation SET through_sequence = through_sequence + :size
+                WHERE contest_id = :contest AND id = :id AND state = 'staged'
+                  AND through_sequence = :head AND tuning_hash = :hash
+                RETURNING *
+                """.trimIndent(),
+            ).bind("contest", contestId).bind("id", generation.id).bind("size", changes.size)
+                .bind("head", generation.throughSequence).bind("hash", tuning.hash)
+                .map { row, _ -> row.generation() }.one()
+            insert(handle, generation.id, generation.throughSequence, changes)
+            updated
+        }
+    }
+
+    private fun insert(handle: Handle, id: Long, head: Long, events: List<Observation>) {
         for (chunk in events.asSequence().withIndex().chunked(PAGE_SIZE)) {
             val batch = handle.prepareBatch(
                 """
@@ -60,14 +86,13 @@ internal class GenerationStore(private val database: Database, private val conte
             )
             for ((index, event) in chunk) {
                 val run = event.data as? Run
-                batch.bind("contest", contestId).bind("generation", generation.id).bind("sequence", index + 1)
+                batch.bind("contest", contestId).bind("generation", id).bind("sequence", head + index + 1)
                     .bind("submission", run?.id).bind("time", run?.contestTimeMs)
                     .bind("original", event.original?.let { Json.encodeToString<ContestUpdate>(it) })
                     .bind("observed", event.recordedAt).bind("payload", Json.encodeToString(event.data)).add()
             }
             batch.execute()
         }
-        generation
     }
 
     private fun matches(handle: Handle, generation: Generation, events: List<Observation>): Boolean {

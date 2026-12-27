@@ -26,6 +26,10 @@ private suspend fun RoutingCall.resolveGeneration(contestId: String, store: Gene
         respond(HttpStatusCode.NotFound, unknownContest)
         return null
     }
+    if (!store.progress.ready) {
+        respond(HttpStatusCode.ServiceUnavailable, ApiError("synchronizing", "Generation unavailable during synchronization"))
+        return null
+    }
     val generation = pathParameters["generationId"]?.toLongOrNull()?.let { store.generation(it) }
     if (generation == null) respond(HttpStatusCode.NotFound, unknownGeneration)
     return generation
@@ -38,7 +42,7 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
             call.respond(HttpStatusCode.NotFound, unknownContest)
             return@get
         }
-        call.respond(store.generations())
+        call.respond(if (store.progress.ready) store.generations() else emptyList())
     }.describe {
         operationId = "listGenerations"
         summary = "Discover contest generations, newest first"
@@ -80,6 +84,10 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
             HttpStatusCode.OK {
                 description = "Generation metadata"
                 ContentType.Application.Json { schema = jsonSchema<Generation>() }
+            }
+            HttpStatusCode.ServiceUnavailable {
+                description = "Source synchronization in progress"
+                ContentType.Application.Json { schema = jsonSchema<ApiError>() }
             }
             HttpStatusCode.NotFound {
                 description = "Unknown contest or generation"
@@ -145,6 +153,10 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
             }
             HttpStatusCode.Gone {
                 description = "Generation aborted"
+                ContentType.Application.Json { schema = jsonSchema<ApiError>() }
+            }
+            HttpStatusCode.ServiceUnavailable {
+                description = "Source synchronization in progress"
                 ContentType.Application.Json { schema = jsonSchema<ApiError>() }
             }
         }

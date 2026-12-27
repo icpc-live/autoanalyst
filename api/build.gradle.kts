@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.live.clics)
     implementation(libs.live.events)
     implementation(libs.live.ktor)
+    implementation(libs.ktor.client.cio)
     runtimeOnly(libs.live.codeforces)
     runtimeOnly(libs.live.pcms)
     implementation(libs.ktor.server.netty)
