@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<standings>
+  <contest name="Practice Contest" length="18000000" time="18000000" status="over"
+           start-time-millis="1713434400000" freeze-millis="14400000">
+    <challenge>
+      <problem alias="bridges" name="Bridges"/>
+    </challenge>
+    <session alias="1" party="Owls">
+      <problem alias="bridges">
+        <run run-id="101" time="180000" language-id="cpp" accepted="no" outcome="wrong-answer"/>
+        <run run-id="103" time="720000" language-id="cpp" accepted="yes"/>
+      </problem>
+    </session>
+    <session alias="2" party="Foxes">
+      <problem alias="bridges">
+        <run run-id="102" time="420000" language-id="cpp" accepted="yes"/>
+      </problem>
+    </session>
+  </contest>
+</standings>

@@ -4,11 +4,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.adapter.toLive
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
+import org.icpclive.cds.ContestParseResult
+import org.icpclive.cds.FullReloadContestDataSource
 import org.icpclive.cds.tunning.TuningRule
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.junit.jupiter.api.Tag
@@ -19,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @Tag("integration")
 class GenerationStoreTest {
@@ -48,6 +52,43 @@ class GenerationStoreTest {
                 ).bind("id", second.id).map { row, _ -> List(3) { index -> row.getString(index + 1) } }.one()
             }
             assertEquals(listOf("A", "X", different.plan.hash), labels)
+        }
+    }
+
+    @Test
+    fun onlySuccessfulFullLoadsCanRemoveOrRestoreRuns() = runBlocking {
+        val observations = referenceSource(directory).replay().map { it.data }
+        val metadata = observations.filterIsInstance<ContestMetadata>().last().toLive().newInfo
+        val runs = observations.filterIsInstance<Run>().map { it.toLive().newInfo }
+        var next: ContestParseResult? = null
+        val native = object : FullReloadContestDataSource(5.seconds) {
+            override suspend fun loadOnce() = checkNotNull(next)
+        }
+        TestDatabase().open().use { database ->
+            val store = GenerationStore(database, "test")
+            val loader = FullReload(store, Tuning())
+            loader.poll(native)
+            assertTrue(store.generations().isEmpty())
+            assertTrue(!store.progress.ready)
+            next = ContestParseResult(metadata, runs, emptyList())
+            loader.poll(native)
+            val initial = store.generations().single()
+            assertEquals(4L, initial.throughSequence)
+            next = ContestParseResult(metadata, runs.reversed(), emptyList())
+            loader.poll(native)
+            assertEquals(initial, store.generations().single())
+            next = ContestParseResult(metadata, runs.take(1) + runs.first(), emptyList())
+            loader.poll(native)
+            assertTrue(store.progress.status()!!.requestFailed)
+            assertEquals(initial, store.generations().single())
+            next = ContestParseResult(metadata, runs.dropLast(1), emptyList())
+            loader.poll(native)
+            next = ContestParseResult(metadata, runs, emptyList())
+            loader.poll(native)
+            val restored = store.generations().single()
+            assertEquals(initial.id, restored.id)
+            val updates = store.page(restored, initial.throughSequence)
+            assertEquals(listOf(true, false), updates.map { (it.data as Run).isHidden })
         }
     }
 

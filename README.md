@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, stage a generation in PostgreSQL and stream it to workers. Standings and activation are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to workers. Standings and activation are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema has changed since M0.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M1.3.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -45,9 +45,9 @@ api/build/install/api/bin/api serve --config /path/to/contest
 
 Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
 
-Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. Use one CLICS source without emulation or previous days. Keep local files unchanged during startup.
+Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. Use one source without emulation or previous days. Keep local files unchanged during startup.
 
-- `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. Offline configuration validation also supports HTTP CLICS, Codeforces (`cf`) and PCMS (`pcms`) settings.
+- `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. For a connected contest use [HTTP CLICS](#follow-a-clics-server) or [full reloads](#poll-a-full-reload-source).
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
 - `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Rules run on native metadata in order. A change to the effective configuration starts a new generation even when the resulting labels are identical. Keep secrets out of tuning files.
 
@@ -60,7 +60,7 @@ curl -i http://127.0.0.1:8100/health/live
 curl -i http://127.0.0.1:8100/health/ready
 ```
 
-Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners and a working database connection. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
+Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and successful initial synchronization for a connected source. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
 
 The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
 
@@ -89,6 +89,18 @@ For CLICS 2023-06 over HTTP, use the contest API root as `source` and omit the l
 The API opens the native event feed while fetching one REST target from `/contests/{contestId}` and its `state`, `teams`, `problems`, `judgement-types`, `submissions` and `judgements` resources. While synchronizing, `/health/ready` returns 503, discovery returns an empty list and `/status` reports progress in `synchronization`. A failed initial target request or [startup timeout](docs/autoanalyst-api-design.md#clics-replay-compatibility) stops the process for investigation. Configure `initialDataTimeout` (120s), `inactivityTimeout` (10s) and `consistencyCheckInterval` (60s) in [api.yaml](examples/config/api.yaml).
 
 During live operation, status reports discrepancy counts, a sample of affected resources and the age of the mismatch. `persistent` counts resources differing in consecutive successful checks. `requestFailed` distinguishes a failed REST check. Check the upstream server and feed before deciding whether to rebuild. Live diagnostics never trigger an automatic rebuild. An explicit thaw allows a fresh REST read to reconcile previously hidden results.
+
+### Poll a full-reload source
+
+The API calls the native plugin's `loadOnce()` for PCMS (`pcms`) and Codeforces (`cf`). The first complete load establishes a private generation. A failed load leaves the previous state intact and sets `synchronization.requestFailed`. Polling retries after `synchronization.fullReloadInterval` (default 5s). The two CLICS failure timers do not apply. The PCMS plugin caches its standings XML for five seconds.
+
+To run the local PCMS example, copy [pcms.xml](tests/e2e/pcms.xml) beside `cds/settings.json` and replace the contents of the settings file with the following JSON.
+
+```json
+{"type":"pcms","source":"pcms.xml"}
+```
+
+Set `ingestion.tuningFiles` to `[cds/advanced.json]` so the example uses label A for problem `bridges`. Each successful poll appends only changed resources to the same generation. Submissions missing from a complete snapshot become hidden and can reappear on a later poll. A source without a supported completion policy fails configuration validation.
 
 ### Replay a staged generation
 

@@ -21,3 +21,4 @@ synchronization:
   initialDataTimeout: 120s
   inactivityTimeout: 10s
   consistencyCheckInterval: 60s
+  fullReloadInterval: 5s

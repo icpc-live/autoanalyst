@@ -15,6 +15,7 @@ internal data class IngestionConfig(
 )
 
 internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>) {
+    val mode = settings.mode()
     val plan = try {
         Tuning(tuning)
     } catch (_: Exception) {

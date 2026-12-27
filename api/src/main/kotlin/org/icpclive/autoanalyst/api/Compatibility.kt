@@ -33,14 +33,18 @@ internal class Compatibility(private val target: RestTarget, private val live: B
         }
         if (!target.phase.compatible(info.phase, live)) differences.add("state")
         val actualTeams = info.teams.associateBy { it.id }
+        val countries = info.organizations.associate { it.id to it.country }
         val actualProblems = info.problems.associateBy { it.id }
         teams = actualTeams.keys
         problems = actualProblems.keys
         for ((id, expected) in target.teams) {
             val team = actualTeams[id]
+            // The native CLICS adapter also uses the organization's country as a group.
+            val country = countries[expected.organization]?.takeIf { it.isNotEmpty() }
+            val groups = if (country == null) expected.groups else expected.groups + country
             if (team == null || team.name != expected.name || team.displayName != expected.display ||
                 team.organizationId != expected.organization || team.isHidden != expected.hidden ||
-                !team.groupIds.containsAll(expected.groups)
+                team.groupIds.toSet() != groups
             ) {
                 differences.add("team/$id")
             }

@@ -62,6 +62,8 @@ tasks.named<JavaExec>("run") {
 
 tasks.processTestResources {
     from(rootProject.file("tests/e2e/contest.ndjson"))
+    from(rootProject.file("tests/e2e/pcms.xml"))
+    from(rootProject.file("examples/config/cds/advanced.json"))
     from(rootProject.file("examples/config/cds/settings.json"))
 }
 

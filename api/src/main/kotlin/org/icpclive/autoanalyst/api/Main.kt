@@ -1,8 +1,6 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.coroutines.runBlocking
-import org.icpclive.cds.plugins.clics.ClicsSettings
-import org.icpclive.cds.settings.UrlOrLocalPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.sql.SQLException
@@ -43,22 +41,28 @@ fun main(args: Array<String>) {
         database.use {
             val store = GenerationStore(database, config.common.contestId, config.ingestion?.plan ?: Tuning())
             val source = config.ingestion
-            val settings = source?.settings
-            if (settings is ClicsSettings && settings.feeds.singleOrNull()?.source is UrlOrLocalPath.Url) {
-                if (settings.emulation != null || settings.previousDays.isNotEmpty()) {
-                    throw ConfigError("HTTP synchronization requires a single non-emulated contest")
-                }
-                store.progress.report("initial_data")
-                serve(config, database, store) { source.followClics(store, config.api.synchronization) }
-            } else {
-                if (source != null) {
+            val sync = config.api.synchronization
+            when (val mode = source?.mode) {
+                null -> serve(config, database, store)
+
+                SourceMode.File -> {
                     val generation = runBlocking { store.stage(source.replay()) }
                     log.atInfo().addKeyValue("contestId", config.common.contestId)
                         .addKeyValue("generation", generation.id)
                         .addKeyValue("throughSequence", generation.throughSequence)
                         .log("generation_staged")
+                    serve(config, database, store)
                 }
-                serve(config, database, store)
+
+                SourceMode.Http -> {
+                    store.progress.report("initial_data")
+                    serve(config, database, store) { source.followClics(store, sync) }
+                }
+
+                is SourceMode.Full -> {
+                    store.progress.report("initial_data")
+                    serve(config, database, store) { FullReload(store, source.plan).follow(mode.source, sync) }
+                }
             }
         }
     } catch (e: ConfigError) {

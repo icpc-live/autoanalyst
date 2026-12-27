@@ -164,6 +164,8 @@ A contest can run entirely through a native `live-v3` CDS plugin. The common mod
 
 Compare subsequent full loads with existing state and emit changes within the same generation. Retry failed polls. Reject unsupported configurations explicitly, including incremental adapters without a completion policy.
 
+The [full-reload implementation](../README.md#poll-a-full-reload-source) calls the plugin directly and validates each complete snapshot before applying changes. It orders runs by contest time, preserves opaque IDs and represents removal with a hidden replacement. An unchanged poll consumes no log position. The last good state remains readable on a failed poll. The first successful poll establishes the initial boundary even if the contest has no submissions.
+
 The durable input is the sequence of visibility-safe normalized updates observed through live-v3. Each submission carries its effective pending or judged result. Preserve observed changes such as AC followed by WA. Do not store individual CLICS judgement objects or expose a separate judgement collection. A transition coalesced before delivery may be unknowable. A worker cannot treat missing historical context as a negative evaluation.
 
 For [finite replay](../README.md#replay-a-staged-generation), read one unchanging local CLICS file. Check the events with the pinned version-specific decoder first because the native loader can skip malformed input. Ignore the loader's initial placeholder metadata. Give the local flow 120 seconds to finish so a retry loop cannot block startup indefinitely. A successful collection supplies a complete candidate in memory before any event is written. These limits and the finite end-of-input rule apply only to local replay.

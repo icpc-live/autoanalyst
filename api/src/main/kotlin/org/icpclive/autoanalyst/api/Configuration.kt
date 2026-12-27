@@ -24,6 +24,7 @@ internal data class SynchronizationConfig(
     val initialDataTimeout: Duration = Duration.ofSeconds(120),
     val inactivityTimeout: Duration = Duration.ofSeconds(10),
     val consistencyCheckInterval: Duration = Duration.ofSeconds(60),
+    val fullReloadInterval: Duration = Duration.ofSeconds(5),
 )
 
 internal data class ApiConfig(
@@ -72,6 +73,7 @@ internal fun loadConfiguration(directory: Path): Configuration {
             "initialDataTimeout" to initialDataTimeout,
             "inactivityTimeout" to inactivityTimeout,
             "consistencyCheckInterval" to consistencyCheckInterval,
+            "fullReloadInterval" to fullReloadInterval,
         )) {
             if (duration < Duration.ofMillis(1) || duration > Duration.ofMillis(Long.MAX_VALUE)) {
                 throw ConfigError("$apiFile: synchronization.$name must be at least 1ms and fit in milliseconds")

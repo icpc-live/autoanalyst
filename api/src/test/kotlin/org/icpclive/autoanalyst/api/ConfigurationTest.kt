@@ -1,5 +1,7 @@
 package org.icpclive.autoanalyst.api
 
+import org.icpclive.cds.ContestDataSource
+import org.icpclive.cds.settings.CDSSettings
 import org.icpclive.cds.tunning.OverrideGroups
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
@@ -133,10 +135,21 @@ class ConfigurationTest {
 
     @Test
     fun rejectsNonPositiveSynchronizationIntervals() {
-        for (field in listOf("initialDataTimeout", "inactivityTimeout", "consistencyCheckInterval")) {
+        for (field in listOf("initialDataTimeout", "inactivityTimeout", "consistencyCheckInterval", "fullReloadInterval")) {
             api.writeText("$database\nsynchronization: {$field: 0s}")
             rejected("api.yaml", "synchronization.$field")
         }
+    }
+
+    @Test
+    fun refusesUnknownIncrementalSourcesWithoutSubscribing() {
+        val settings = object : CDSSettings {
+            override fun toDataSource() = object : ContestDataSource {
+                override fun getFlow() = error("Must not consume this source")
+            }
+        }
+        val error = assertFailsWith<ConfigError> { settings.mode() }
+        assertContains(error.message.orEmpty(), "no synchronization policy")
     }
 
     private fun rejected(file: String, field: String) {

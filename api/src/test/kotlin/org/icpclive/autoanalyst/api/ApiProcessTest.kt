@@ -288,6 +288,46 @@ class ApiProcessTest {
         }
     }
 
+    @Test
+    fun pcmsPollsPreserveGoodStateAndAppendOnlyChanges() {
+        val reference = runBlocking { referenceSource(directory).replay().map { it.data } }
+        val (internal, external) = ports()
+        configure(internal, external)
+        val xml = requireNotNull(javaClass.getResource("/pcms.xml")).readText()
+        val file = directory.resolve("pcms.xml")
+        file.writeText(xml)
+        directory.resolve("advanced.json").writeText(requireNotNull(javaClass.getResource("/advanced.json")).readText())
+        directory.resolve("settings.json").writeText("""{"type":"pcms","source":"pcms.xml"}""")
+        api.appendText("\ningestion: {settingsFile: settings.json, tuningFiles: [advanced.json]}")
+        api.appendText("\nsynchronization: {fullReloadInterval: 250ms, initialDataTimeout: 1ms, inactivityTimeout: 1ms}")
+        runApi("serve") { process ->
+            awaitStartup(process)
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    awaitCondition { client.generations("practice").isNotEmpty() }
+                    val first = client.generations("practice").single()
+                    assertEquals(4L, first.throughSequence)
+                    val frames = client.eventFeed("practice", first.id).toList().filterIsInstance<WorkerFrame.Update>()
+                    verifyReferenceState(reference, frames.map { it.data })
+                    // The plugin caches the main XML document for five seconds.
+                    assertTrue(file.toFile().delete())
+                    awaitCondition { client.contestStatus("practice").synchronization?.requestFailed == true }
+                    assertEquals(first, client.generations("practice").single())
+                    assertEquals(200, status(internal, "/health/ready"))
+                    file.writeText(xml.replace("accepted=\"no\" outcome=\"wrong-answer\"", "accepted=\"yes\""))
+                    awaitCondition { client.generation("practice", first.id).throughSequence > first.throughSequence }
+                    val update = client.eventFeed("practice", first.id, first.throughSequence).toList()
+                        .filterIsInstance<WorkerFrame.Update>().single().data as Run
+                    assertEquals("101", update.id)
+                    assertEquals("AC", (update.result as Result.Icpc).verdict.shortName)
+                    assertEquals(false, client.contestStatus("practice").synchronization?.requestFailed)
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
     private fun httpInput(fixture: ClicsFixture, timers: String) {
         directory.resolve("settings.json").writeText(
             """{"type":"clics","feeds":[{"source":"${fixture.url}","contestId":"practice"}]}""",
@@ -307,6 +347,7 @@ class ApiProcessTest {
 
     @Test
     fun httpTargetMustMatchSimultaneouslyAndLiveChecksAreDiagnostic() {
+        val reference = runBlocking { referenceSource(directory).replay().map { it.data } }
         val (internal, external) = ports()
         configure(internal, external)
         ClicsFixture().use { upstream ->
@@ -334,6 +375,7 @@ class ApiProcessTest {
                         val candidate = client.generations("practice").single()
                         val frames = client.eventFeed("practice", candidate.id).toList().filterIsInstance<WorkerFrame.Update>()
                         val changes = frames.map { it.data }.filterIsInstance<Run>().filter { it.id == "101" }
+                        verifyReferenceState(reference, frames.map { it.data })
                         assertEquals(listOf("WA", "AC", "WA"), changes.map { (it.result as Result.Icpc).verdict.shortName })
                         upstream.fail = true
                         awaitCondition { sync().requestFailed }
@@ -363,7 +405,8 @@ class ApiProcessTest {
             directory.resolve("tuning.json").writeText(
                 """[{"type":"overrideContestSettings","name":"Tuned","freezeTimeSeconds":420}]""",
             )
-            upstream.feed.addAll(upstream.lines)
+            upstream.rest = upstream.lines.map { it.replace("\"formal_name\":\"North University\"", "\"formal_name\":\"North University\",\"country\":\"CA\"") }
+            upstream.feed.addAll(upstream.rest)
             runApi("serve") { process ->
                 awaitStartup(process)
                 AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
@@ -375,7 +418,7 @@ class ApiProcessTest {
                         val hidden = runs(0).filter { it.contestTimeMs >= 420000 }
                         assertEquals(2, hidden.size)
                         assertTrue(hidden.all { it.result is Result.Pending && it.testedTimeMs == null })
-                        upstream.rest = upstream.lines.map { it.replace("\"ended\":", "\"thawed\":\"2024-04-18T15:01:00Z\",\"ended\":") }
+                        upstream.rest = upstream.rest.map { it.replace("\"ended\":", "\"thawed\":\"2024-04-18T15:01:00Z\",\"ended\":") }
                         awaitCondition { client.generation("practice", first.id).throughSequence == first.throughSequence + 2 }
                         assertEquals(listOf("AC", "AC"), runs(first.throughSequence).map { (it.result as Result.Icpc).verdict.shortName })
                     }

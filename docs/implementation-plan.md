@@ -31,9 +31,10 @@ The first runnable target is a local replay driving real standings (M2). M3 make
   - Verified ordered native rules, immutable tuning identity, preservation of original metadata and suppression of frozen results and test times in PostgreSQL. The local replay rejects missing submission contest times. An explicit thaw triggers a fresh read even when the judgement appears only once.
 - [x] **M1.4** Add a controllable local CLICS server. Implement the fixed REST target, simultaneous compatibility comparison, both startup timers and periodic live diagnostics. Distinguish failed requests, unchanged updates and actual mismatches.
   - Verified the packaged API with a [loopback CLICS fixture](../api/src/test/kotlin/org/icpclive/autoanalyst/api/ClicsFixture.kt). A previously matched WA changed to AC during startup and blocked staging until restored. Both timeouts exited nonzero. Tested HTTP thaw, a failed periodic request, persistent differences and recovery in the same generation.
-- [ ] **M1.5** Exercise a native full-reload CDS plugin against a local fixture. Preserve the successful load boundary and diff subsequent polls. Fail clearly for unsupported incremental sources.
+- [x] **M1.5** Exercise a native full-reload CDS plugin against a local fixture. Preserve the successful load boundary and diff subsequent polls. Fail clearly for unsupported incremental sources.
+  - Verified the native [PCMS fixture](../tests/e2e/pcms.xml) in the packaged API. Removing the XML file preserved the committed generation and restoring it with a changed verdict appended one update. Controlled polls covered initial failure, invalid snapshots, reordering, removal and restoration. A test incremental source failed before subscription.
 
-**Verify** by reconstructing the same visible state from the durable log and from each supported input mode for equivalent data. A failed poll leaves good state intact. No original judgement collection or CLICS endpoint is needed to run the full-reload case.
+**M1 verification.** Ran the 43-test build with the pinned dependencies and the local composite checkout. Compared the visible scoring inputs reconstructed from the worker logs of finite NDJSON, loopback HTTP CLICS and native PCMS. The same teams, problem IDs and labels, contest length, freeze offset, penalty setting, submissions, times and results survived replay. PCMS omits judgement completion times. The full-reload case used only XML. Codeforces was verified through offline plugin discovery, without live requests.
 
 ## M2 — Run Katalyzer and activate standings
 

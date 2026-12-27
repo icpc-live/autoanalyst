@@ -121,7 +121,7 @@ internal class ClicsRest(settings: ClicsSettings, source: Ingestion) : AutoClose
             }
             val run = Run(
                 id = submission.id,
-                teamId = submission.teamId ?: "account\$${requireNotNull(submission.accountId)}",
+                teamId = submission.teamId ?: "account\$\$${requireNotNull(submission.accountId)}",
                 problemId = submission.problemId,
                 contestTimeMs = submission.contestTime.inWholeMilliseconds,
                 testedTimeMs = judgement?.endContestTime?.inWholeMilliseconds,
