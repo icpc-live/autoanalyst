@@ -33,13 +33,17 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisWrite
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerProgress
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.icpclive.autoanalyst.model.v1.WorkerRelease
 import org.icpclive.autoanalyst.model.v1.WorkerSession
@@ -106,6 +110,18 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
         contestPath(contestId, "workers", workerId, "release")
         contentType(ContentType.Application.Json)
         setBody(WorkerRelease(sessionId))
+    }.checked().body()
+
+    suspend fun submitAnalysis(contestId: String, generationId: Long, request: AnalysisWrite): ResultRef = http.post {
+        contestPath(contestId, "generations", generationId.toString(), "analysis")
+        contentType(ContentType.Application.Json)
+        setBody(request)
+    }.checked().body()
+
+    suspend fun completeWork(contestId: String, generationId: Long, workerId: String, request: CheckpointWrite): WorkerProgress = http.put {
+        contestPath(contestId, "generations", generationId.toString(), "workers", workerId, "checkpoint")
+        contentType(ContentType.Application.Json)
+        setBody(request)
     }.checked().body()
 
     suspend fun scoreboard(contestId: String, generationId: Long): Scoreboard? = try {

@@ -1,0 +1,149 @@
+package org.icpclive.autoanalyst.api
+
+import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
+import org.icpclive.autoanalyst.model.v1.AnalysisWrite
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.ResultRef
+import org.icpclive.autoanalyst.model.v1.RuleAssignment
+import org.icpclive.autoanalyst.model.v1.RuleCompletion
+import org.icpclive.autoanalyst.model.v1.SequenceRange
+import org.icpclive.autoanalyst.model.v1.WorkerProgress
+import org.icpclive.autoanalyst.model.v1.WorkerSession
+import org.jdbi.v3.core.Handle
+import java.security.MessageDigest
+
+internal class AnalysisConflict : RuntimeException()
+internal class IncompleteWork : RuntimeException()
+
+// A replacement inherits progress only for the same worker and effective responsibilities.
+private fun WorkerSession.assignment(): String {
+    val canonical = Json.encodeToString(rules.sortedBy { it.ruleId })
+    return "$scoreboard:" + MessageDigest.getInstance("SHA-256").digest(canonical.encodeToByteArray()).toHexString()
+}
+
+internal fun Handle.progress(contest: String, generation: Long, head: Long, session: WorkerSession): WorkerProgress {
+    val gaps = createQuery(
+        """
+        SELECT lower(gap), upper(gap) - 1
+        FROM unnest(int8multirange(int8range(1, :head, '[]')) - COALESCE((
+            SELECT completed FROM worker_progress
+            WHERE contest_id = :contest AND generation_id = :generation AND worker_id = :worker AND assignment = :assignment
+        ), '{}'::int8multirange)) AS gap ORDER BY lower(gap)
+        """.trimIndent(),
+    ).bind("contest", contest).bind("generation", generation).bind("head", head)
+        .bind("worker", session.workerId).bind("assignment", session.assignment())
+        .map { row, _ -> SequenceRange(row.getLong(1), row.getLong(2)) }.list()
+    val committed = gaps.firstOrNull()?.let { it.fromSequence - 1 } ?: head
+    return WorkerProgress(generation, head, committed, head - committed, gaps)
+}
+
+internal class AnalysisStore(private val database: Database, private val contest: String) {
+    private fun Handle.head(generation: Long) = createQuery(
+        "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state = 'staged' FOR SHARE",
+    ).bind("contest", contest).bind("id", generation).mapTo(Long::class.java).findOne().orElseThrow { ObsoleteGeneration() }
+
+    suspend fun submit(generation: Long, write: AnalysisWrite): ResultRef = database.transaction { handle ->
+        val session = handle.currentSession(contest, write.workerId, write.sessionId)
+        val result = write.outcome
+        val rule = result.rule
+        if (rule !in session.rules) throw WorkerConflict()
+        if (!result.valid(handle.head(generation))) throw InvalidWorkerRequest()
+        val ref = ResultRef(result.sequence, result.subject)
+        val previous = handle.createQuery(
+            """
+            SELECT outcome FROM analysis_result WHERE contest_id = :contest AND generation_id = :generation
+            AND rule_id = :rule AND rule_version = :version AND config_hash = :hash AND sequence = :seq AND subject = :subject
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation)
+            .bind("rule", rule.ruleId).bind("version", rule.version).bind("hash", rule.configHash)
+            .bind("seq", result.sequence).bind("subject", result.subject)
+            .map { row, _ -> Json.decodeFromString<AnalysisOutcome>(row.getString(1)) }.findOne().orElse(null)
+        if (previous != null) {
+            if (previous != result) throw AnalysisConflict()
+            return@transaction ref
+        }
+
+        // Once the worker has declared the exact subject set, no late addition is
+        // allowed, even after this rule transfers to a different worker.
+        val sealed = handle.createQuery(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM worker_progress p JOIN worker_session s USING (contest_id, session_id)
+                WHERE p.contest_id = :contest AND p.generation_id = :generation AND p.completed @> CAST(:seq AS bigint)
+                AND s.registration->'rules' @> CAST(:rules AS jsonb)
+            )
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation).bind("seq", result.sequence)
+            .bind("rules", Json.encodeToString(listOf(rule))).mapTo(Boolean::class.java).one()
+        if (sealed) throw AnalysisConflict()
+        handle.createUpdate(
+            """
+            INSERT INTO analysis_result(contest_id, generation_id, sequence, rule_id, rule_version, config_hash, subject, session_id, outcome)
+            VALUES (:contest, :generation, :seq, :rule, :version, :hash, :subject, :session, CAST(:outcome AS jsonb))
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation).bind("seq", result.sequence)
+            .bind("rule", rule.ruleId).bind("version", rule.version).bind("hash", rule.configHash)
+            .bind("subject", result.subject).bind("session", session.sessionId).bind("outcome", Json.encodeToString(result)).execute()
+        ref
+    }
+
+    suspend fun complete(generation: Long, worker: String, write: CheckpointWrite): WorkerProgress = database.transaction { handle ->
+        val session = handle.currentSession(contest, worker, write.sessionId)
+        val head = handle.head(generation)
+        val range = write.completed
+        if (range.fromSequence !in 1..head || range.throughSequence !in range.fromSequence..head) throw InvalidWorkerRequest()
+        val declarations = write.rules.associateBy { it.ruleId }
+        if (declarations.size != write.rules.size || declarations.keys != session.rules.map { it.ruleId }.toSet()) throw InvalidWorkerRequest()
+
+        for (rule in session.rules) {
+            handle.verifyResults(generation, rule, range, declarations.getValue(rule.ruleId))
+        }
+        if (session.scoreboard) {
+            val covered = handle.createQuery(
+                """
+                SELECT CAST(snapshot->>'throughSequence' AS bigint) FROM scoreboard
+                WHERE contest_id = :contest AND generation_id = :generation AND session_id = :session
+                """.trimIndent(),
+            ).bind("contest", contest).bind("generation", generation).bind("session", session.sessionId)
+                .mapTo(Long::class.java).findOne().orElse(0L)
+            if (covered < range.throughSequence) throw IncompleteWork()
+        }
+        handle.createUpdate(
+            """
+            INSERT INTO worker_progress(contest_id, generation_id, worker_id, assignment, session_id, completed)
+            VALUES (:contest, :generation, :worker, :assignment, :session, int8multirange(int8range(:start, :end, '[]')))
+            ON CONFLICT (contest_id, generation_id, worker_id, assignment) DO UPDATE
+            SET completed = worker_progress.completed + excluded.completed, session_id = excluded.session_id
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation).bind("worker", worker)
+            .bind("assignment", session.assignment()).bind("session", session.sessionId)
+            .bind("start", range.fromSequence).bind("end", range.throughSequence).execute()
+        handle.progress(contest, generation, head, session)
+    }
+
+    private fun Handle.verifyResults(generation: Long, rule: RuleAssignment, range: SequenceRange, declaration: RuleCompletion) {
+        val expected = declaration.results.toSet()
+        if (expected.size != declaration.results.size ||
+            expected.any { it.sequence !in range.fromSequence..range.throughSequence || !validSubject(it.subject) }
+        ) {
+            throw InvalidWorkerRequest()
+        }
+        val stored = createQuery(
+            """
+            SELECT sequence, subject FROM analysis_result WHERE contest_id = :contest AND generation_id = :generation
+            AND rule_id = :rule AND rule_version = :version AND config_hash = :hash AND sequence BETWEEN :start AND :end
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation).bind("rule", rule.ruleId)
+            .bind("version", rule.version).bind("hash", rule.configHash)
+            .bind("start", range.fromSequence).bind("end", range.throughSequence)
+            .map { row, _ -> ResultRef(row.getLong(1), row.getString(2)) }.list()
+        if (stored.toSet() != expected) throw IncompleteWork()
+    }
+}
+
+private fun validSubject(subject: String) = subject.isNotBlank() && subject.encodeToByteArray().size <= 1024 && '\u0000' !in subject
+
+private fun AnalysisOutcome.valid(head: Long) = sequence in 1..head && validSubject(subject) &&
+    dependencies.all { it in 1..sequence } && candidates.distinctBy { it.logicalKey }.size == candidates.size &&
+    candidates.all { validSubject(it.logicalKey) && it.message.isNotBlank() && '\u0000' !in it.message }

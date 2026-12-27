@@ -235,9 +235,12 @@ class ApiProcessTest {
                         awaitCondition { board() != null }
                         val snapshot = checkNotNull(board())
                         verifyScoreboardContract(snapshot)
+                        awaitCondition { sessions().getValue("main").progress?.committedThrough == snapshot.throughSequence }
                         val original = sessions()
                         val old = original.getValue("main")
                         assertTrue(old.scoreboard)
+                        assertEquals(0, old.progress?.lag)
+                        verifyAnalysisContract(client, original.getValue("extra"))
                         assertEquals("sample", original.getValue("extra").rules.single().ruleId)
                         val write = ScoreboardWrite("main", old.sessionId, snapshot)
                         assertEquals(1, client.submitScoreboard("practice", write).revision)
@@ -249,6 +252,7 @@ class ApiProcessTest {
                         awaitCondition { caughtUp(old.sessionId) }
                         awaitCondition { board()?.revision == 2L }
                         val replacement = checkNotNull(board())
+                        assertEquals(old.progress, sessions().getValue("main").progress)
                         assertEquals(snapshot.rows, replacement.rows)
                         assertEquals(409, assertFailsWith<ApiException> { client.submitScoreboard("practice", write) }.status)
                         assertTrue(first.waitFor(6, TimeUnit.SECONDS))

@@ -44,7 +44,21 @@ internal class WorkerStore(private val database: Database, private val contestId
         "SELECT * FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL ORDER BY worker_id",
     ).bind("contest", contestId).map { row, _ -> row.session() }.list()
 
-    suspend fun directory() = database.transaction { WorkerDirectory(requiredWorkers, sessions(it)) }
+    suspend fun directory(includeProgress: Boolean = true) = database.transaction { handle ->
+        val current = sessions(handle)
+        val staged = if (includeProgress) {
+            handle.createQuery("SELECT id, through_sequence FROM generation WHERE contest_id = :contest AND state = 'staged'")
+                .bind("contest", contestId).map { row, _ -> row.getLong(1) to row.getLong(2) }.findOne().orElse(null)
+        } else {
+            null
+        }
+        WorkerDirectory(
+            requiredWorkers,
+            current.map { session ->
+                if (staged == null) session else session.copy(progress = handle.progress(contestId, staged.first, staged.second, session))
+            },
+        )
+    }
 
     private fun lockContest(handle: Handle) {
         handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR UPDATE")

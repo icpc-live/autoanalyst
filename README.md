@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The scoreboard worker uploads private standings. Activation is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API stores private standings and individual analysis results and tracks each worker’s durable progress. Activation is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.2.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.3.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -148,7 +148,7 @@ worker=katalyzer/build/install/katalyzer/bin/katalyzer
 "$worker" serve --config /path/to/contest --worker main
 ```
 
-Check `curl http://127.0.0.1:8100/api/v1/contests/practice/workers`. With the reference contest, `main` should own the scoreboard and reach `receivedThrough: 5`. The worker logs `replay_complete` with three submissions. The scoreboard owner then logs `scoreboard_accepted`. Heartbeats and snapshots are independent of durable worker checkpoints.
+Check `curl http://127.0.0.1:8100/api/v1/contests/practice/workers`. With the reference contest, `main` should own the scoreboard and reach `receivedThrough: 5`. The worker logs `replay_complete` with three submissions. The scoreboard owner then logs `scoreboard_accepted` and separately confirms completed work. On a fresh database look for `checkpoint_accepted`, `progress.committedThrough: 5`, `progress.lag: 0` and an empty `progress.incomplete` list. A restarted worker still replays from zero and skips already committed ranges.
 
 Read the [staged scoreboard](api/src/test/resources/contracts/v1/scoreboard.json) on the internal listener, substituting the generation ID from `/workers`.
 
@@ -158,7 +158,13 @@ curl http://127.0.0.1:8100/api/v1/contests/practice/generations/1/scoreboard
 
 The endpoint returns HTTP 404 until the first complete snapshot arrives. South (team `2`) leads with `penaltyMs: 420000`. North (team `1`) has `1920000` after one wrong attempt. The worker sends complete gzip-compressed snapshots. It refreshes on new data and on each contest minute, coalescing bursts with `scoreboardMinInterval` (default `2s` of wall time). The active contest route and activation checks come later.
 
-To try a second worker, create `workers/extra.yaml` with `scoreboard: false` and run the same command with `--worker extra`. Each worker replays the whole generation. A worker can also declare rule ownership, for example `rules: [{type: sample, version: v1}]`. These declarations reserve rule IDs only while rule execution is under development.
+To try a second worker, create `workers/extra.yaml` with `scoreboard: false` and run the same command with `--worker extra`. Each worker replays the whole generation. A worker can also declare rule ownership, for example `rules: [{type: sample, version: v1}]`. These declarations reserve rule IDs. Until M3 implements rule execution, a worker with declared rules leaves its work incomplete. Use the example `main` with an empty rule list to exercise automatic scoreboard checkpoints.
+
+### Check worker progress
+
+`GET /api/v1/contests/practice/workers` shows the latest heartbeat and observed position for each session. During staged replay, `progress` reports the generation, input head, contiguous committed position, lag and unfinished ranges. Compare `receivedThrough` and `committedThrough` within the same generation. If reception is current and the checkpoint trails, inspect the first gap and the worker logs. For example, [this worker](api/src/test/resources/contracts/v1/worker-progress.json) has finished 3–5 but still needs 1–2. The checkpoint stays at zero until the worker closes that gap.
+
+The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-completion-in-m23) describes independent writes, retries and how to confirm inputs that need no output.
 
 Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
 

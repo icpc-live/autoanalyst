@@ -73,3 +73,32 @@ CREATE TABLE public.scoreboard (
     FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation,
     FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session
 );
+
+-- Output identity is independent of the delivery session. Preserve the first writer.
+CREATE TABLE public.analysis_result (
+    contest_id text NOT NULL,
+    generation_id bigint NOT NULL,
+    sequence bigint NOT NULL,
+    rule_id text NOT NULL,
+    rule_version text NOT NULL,
+    config_hash text NOT NULL,
+    subject text NOT NULL,
+    session_id text NOT NULL,
+    outcome jsonb NOT NULL,
+    PRIMARY KEY (contest_id, generation_id, rule_id, rule_version, config_hash, sequence, subject),
+    FOREIGN KEY (contest_id, generation_id, sequence) REFERENCES public.generation_event,
+    FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session
+);
+
+-- PostgreSQL merges adjacent ranges. A fully caught-up worker needs just one range.
+CREATE TABLE public.worker_progress (
+    contest_id text NOT NULL,
+    generation_id bigint NOT NULL,
+    worker_id text NOT NULL,
+    assignment text NOT NULL,
+    session_id text NOT NULL,
+    completed int8multirange NOT NULL,
+    PRIMARY KEY (contest_id, generation_id, worker_id, assignment),
+    FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session,
+    FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation
+);

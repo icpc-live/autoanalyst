@@ -12,10 +12,17 @@ import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisWrite
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.ResultRef
+import org.icpclive.autoanalyst.model.v1.RuleCompletion
 import org.icpclive.autoanalyst.model.v1.Scoreboard
+import org.icpclive.autoanalyst.model.v1.SequenceRange
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerProgress
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
+import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -36,6 +43,33 @@ internal fun verifyScoreboardContract(board: Scoreboard) {
     val sample = fixture("scoreboard")
     val expected = Json.decodeFromJsonElement<Scoreboard>(sample)
     assertEquals(sample, Json.encodeToJsonElement(board.copy(generatedAt = expected.generatedAt)))
+}
+
+internal suspend fun verifyAnalysisContract(client: AutoAnalystClient, worker: WorkerSession) {
+    val initial = WorkerProgress(1, 5, 0, 5, listOf(SequenceRange(1, 5)))
+    assertEquals(initial, worker.progress)
+    assertEquals(5, worker.receivedThrough)
+    val outcome = Json.decodeFromJsonElement<AnalysisWrite>(fixture("analysis-write"))
+    val checkpoint = Json.decodeFromJsonElement<CheckpointWrite>(fixture("checkpoint-write"))
+    assertEquals(fixture("analysis-write"), Json.encodeToJsonElement(outcome))
+    assertEquals(fixture("checkpoint-write"), Json.encodeToJsonElement(checkpoint))
+    val submit = outcome.copy(sessionId = worker.sessionId)
+    val finish = checkpoint.copy(sessionId = worker.sessionId)
+    suspend fun complete(write: CheckpointWrite) = client.completeWork("practice", 1, worker.workerId, write)
+    val missing = assertFailsWith<ApiException> { complete(finish) }
+    assertEquals(409, missing.status)
+    assertEquals("incomplete_work", missing.error?.code)
+    repeat(2) {
+        assertEquals(ResultRef(3, "submission:102"), client.submitAnalysis("practice", 1, submit))
+        assertEquals(fixture("worker-progress"), Json.encodeToJsonElement(complete(finish)))
+    }
+    val status = client.workers("practice").sessions.single { it.workerId == worker.workerId }
+    assertEquals(fixture("worker-progress"), Json.encodeToJsonElement(checkNotNull(status.progress)))
+    val noResults = finish.copy(completed = SequenceRange(1, 2), rules = listOf(RuleCompletion("sample", emptyList())))
+    assertEquals(WorkerProgress(1, 5, 5, 0, emptyList()), complete(noResults))
+    assertEquals(400, assertFailsWith<ApiException> { complete(finish.copy(completed = SequenceRange(3, 6))) }.status)
+    assertEquals(409, assertFailsWith<ApiException> { client.submitAnalysis("practice", 1, outcome) }.status)
+    assertEquals(409, assertFailsWith<ApiException> { complete(checkpoint) }.status)
 }
 
 internal fun verifyReplayContract(baseUrl: String) {
@@ -102,6 +136,14 @@ internal fun verifyContract(baseUrl: String) {
         val generations = "/api/v1/contests/{contestId}/generations"
         assertEquals("listGenerations", spec.at("paths", generations, "get", "operationId").jsonPrimitive.content)
         assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
+        val results = spec.at("paths", "$generations/{generationId}/analysis", "post")
+        val checkpoint = spec.at("paths", "$generations/{generationId}/workers/{workerId}/checkpoint", "put")
+        for ((operation, type) in listOf(results to "AnalysisWrite", checkpoint to "CheckpointWrite")) {
+            val schema = operation.at("requestBody", "content", "application/json", "schema")
+            assertEquals("#/components/schemas/$type", schema.at("\$ref").jsonPrimitive.content)
+            assertTrue("409" in operation.at("responses").jsonObject)
+            assertTrue("410" in operation.at("responses").jsonObject)
+        }
         val board = "$generations/{generationId}/scoreboard"
         assertEquals("getGenerationScoreboard", spec.at("paths", board, "get", "operationId").jsonPrimitive.content)
         val put = spec.at("paths", board, "put")

@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.AutoAnalystClient
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.PenaltyRounding
 import org.icpclive.autoanalyst.model.v1.Phase
@@ -16,8 +17,10 @@ import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.Scoring
+import org.icpclive.autoanalyst.model.v1.SequenceRange
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerProgress
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.net.InetSocketAddress
@@ -71,6 +74,7 @@ class WorkerTest {
         val feeds = ConcurrentLinkedQueue<String>()
         val observed = CompletableDeferred<Unit>()
         val writes = ConcurrentLinkedQueue<ScoreboardWrite>()
+        val checkpoints = ConcurrentLinkedQueue<CheckpointWrite>()
         val accepted = CompletableDeferred<Unit>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var generation = 1
@@ -89,25 +93,32 @@ class WorkerTest {
                     } else {
                         val request = Json.decodeFromString<ScoreboardWrite>(body)
                         writes.add(request)
-                        when (writes.size) {
-                            1 -> status = 503
-
-                            // Lose the reply to the first delivery.
-                            2 -> generation = 2
-
-                            3 -> head = 2
-
-                            // A later update while the contest clock is stopped.
-                            4 -> accepted.complete(Unit)
-                        }
+                        if (writes.size == 1) status = 503
                         Json.encodeToString(ScoreboardReceipt(request.snapshot.revision, request.snapshot.throughSequence))
                     }
                 }
 
+                "generations/1/workers/main/checkpoint", "generations/2/workers/main/checkpoint" -> {
+                    val request = Json.decodeFromString<CheckpointWrite>(body)
+                    checkpoints.add(request)
+                    val reply = WorkerProgress(generation.toLong(), head.toLong(), request.completed.throughSequence, 0, emptyList())
+                    when (checkpoints.size) {
+                        1 -> status = 503
+                        2 -> generation = 2
+                        3 -> head = 2
+                        4 -> accepted.complete(Unit)
+                    }
+                    Json.encodeToString(reply)
+                }
+
                 "workers" -> {
-                    registrations.add(body)
-                    if (registrations.size == 1) status = 503
-                    session
+                    if (exchange.requestMethod == "GET") {
+                        """{"requiredWorkers":["main"],"sessions":[$session]}"""
+                    } else {
+                        registrations.add(body)
+                        if (registrations.size == 1) status = 503
+                        session
+                    }
                 }
 
                 "workers/main/heartbeat" -> {
@@ -156,6 +167,8 @@ class WorkerTest {
             }
             assertEquals(listOf(1L, 1L, 2L, 2L), writes.map { it.snapshot.generationId })
             assertEquals(writes.first(), writes.elementAt(1))
+            assertEquals(checkpoints.first(), checkpoints.elementAt(1))
+            assertEquals(listOf(1L, 1L, 1L, 2L).map { SequenceRange(it, it) }, checkpoints.map { it.completed })
             assertEquals(listOf(1L, 1L, 1L, 2L), writes.map { it.snapshot.revision })
             assertEquals(List(2) { Json.encodeToString(worker) }, registrations.toList())
             assertEquals(

@@ -40,12 +40,14 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 - [x] **M2.1** Start a separate Katalyzer process with only API access. Implement registration, exclusive rule and scoreboard ownership, session fencing, heartbeats, generation discovery and independent replay from zero.
 - [x] **M2.2** Reconstruct live-v3 state and calculate standings. Deliver complete compressed snapshots, including pending counts and potential ranks. Test revision ordering, retries, burst coalescing, contest-minute refreshes and changes after the clock stops.
-- [ ] **M2.3** Accept results independently. Advance a contiguous checkpoint only through durable work. Show lag and incomplete work. Test out-of-order completion and rejection of stale sessions.
+- [x] **M2.3** Accept results independently. Advance a contiguous checkpoint only through durable work. Show lag and incomplete work. Test out-of-order completion and rejection of stale sessions.
 - [ ] **M2.4** Seal the first synchronization boundary, buffer later events and require the configured workers and final scoreboard through that boundary. Activate atomically, drain buffered input and serve active contest resources.
 
 **M2.1 verification.** All 49 tests passed in the clean offline build with the pinned dependencies. Two packaged Katalyzer processes with only common and worker configuration independently replayed the five reference updates and retained three submissions each. Replacing one session fenced the previous process while the other worker continued heartbeating. Tests also covered competing claims, API storage restart, registration retries, reconnect after early EOF, generation changes and graceful release. The observed cursor grants no durable progress.
 
 **M2.2 verification.** The packaged worker uploaded the [reference scoreboard](../api/src/test/resources/contracts/v1/scoreboard.json) through sequence 5. South led with 7 penalty minutes and North had 32. A replacement continued at revision 2. Tests covered rejudgements, pending counts, potential ranks and margins, IOI scores, accelerated minutes, bursts, stopped clocks, gzip retries, persistence and stale writes. The pinned live-v3 composite build passed. After the final refresh scheduling change, all 54 tests passed with the published dependencies.
+
+**M2.3 verification.** All 58 tests passed in the clean offline build with the published dependencies. On the packaged API, completing 3–5 left a 1–2 gap. Confirming those no-output inputs advanced the checkpoint to 5. PostgreSQL tests covered recovery between a result and its checkpoint, concurrent completions, transfer, changed assignments, stale sessions and generations, scoreboard coverage and new input after catch-up. The packaged scoreboard worker confirmed sequence 5 separately from delivery. The worker retry test repeated a lost checkpoint acknowledgement. The live-v3 adapter and pin stayed unchanged, so this step used the published build only.
 
 **Verify activation** with two JVM processes and the reference contest. A missing required worker prevents readiness while an absent optional worker leaves activation possible.
 

@@ -34,6 +34,7 @@ data class WorkerSession(
     val lastHeartbeatAt: Instant,
     val generationId: Long?,
     val receivedThrough: Long,
+    val progress: WorkerProgress? = null,
 )
 
 @Serializable

@@ -15,7 +15,9 @@ import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.client.IncompleteFeed
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.SequenceRange
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
@@ -97,6 +99,22 @@ internal class Worker(
         val changes = MutableStateFlow<ScoreboardInput?>(null)
         var publisher: Job? = null
         try {
+            val previous = retryTransient { client.workers(contest) }.sessions.singleOrNull { it.sessionId == session }?.progress
+            var committed = previous?.takeIf { it.generationId == generation }?.committedThrough ?: 0L
+
+            // Only one path owns this cursor: the scoreboard delivery coroutine or
+            // the replay loop for a worker without a scoreboard. Rule declarations
+            // still await actual evaluation and must never claim empty results.
+            suspend fun completeThrough(through: Long) {
+                if (registration.rules.isNotEmpty() || through <= committed) return
+                val request = CheckpointWrite(session, SequenceRange(committed + 1, through), emptyList())
+                val status = retryTransient { client.completeWork(contest, generation, id, request) }
+                check(status.generationId == generation && status.committedThrough >= through)
+                committed = status.committedThrough
+                log.atInfo().addKeyValue("generation", generation).addKeyValue("committedThrough", committed)
+                    .addKeyValue("lag", status.lag).log("checkpoint_accepted")
+            }
+
             withContestState { apply ->
                 var state: ScoringState? = null
                 while (true) {
@@ -117,11 +135,13 @@ internal class Worker(
                         val input = ScoreboardInput(progress.cursor, complete)
                         if (publisher == null) {
                             publisher = launch(Dispatchers.Default) {
-                                publishScoreboards(client, contest, generation, id, session, minIntervalMs, input, changes)
+                                publishScoreboards(client, contest, generation, id, session, minIntervalMs, input, changes, ::completeThrough)
                             }
                         } else {
                             changes.value = input
                         }
+                    } else {
+                        completeThrough(progress.cursor)
                     }
                     while (true) {
                         delay(1_000)

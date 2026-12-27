@@ -48,6 +48,7 @@ internal suspend fun publishScoreboards(
     minIntervalMs: Long,
     first: ScoreboardInput,
     changes: StateFlow<ScoreboardInput?>,
+    onAccepted: suspend (Long) -> Unit,
 ) {
     try {
         val previous = retryTransient { client.scoreboard(contest, generation) }
@@ -57,6 +58,7 @@ internal suspend fun publishScoreboards(
             check(receipt.revision == snapshot.revision && receipt.throughSequence == snapshot.throughSequence)
             log.atInfo().addKeyValue("generation", generation).addKeyValue("revision", snapshot.revision)
                 .addKeyValue("throughSequence", snapshot.throughSequence).log("scoreboard_accepted")
+            onAccepted(receipt.throughSequence)
         }
         val start = TimeSource.Monotonic.markNow()
         var input = first

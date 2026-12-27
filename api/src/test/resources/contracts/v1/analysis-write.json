@@ -1,0 +1,17 @@
+{
+  "workerId": "extra",
+  "sessionId": "session-1",
+  "outcome": {
+    "sequence": 3,
+    "rule": {
+      "ruleId": "sample",
+      "version": "v1",
+      "configHash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "subject": "submission:102",
+    "dependencies": [1, 3],
+    "candidates": [
+      {"logicalKey": "submission:102", "contestTimeMs": 420000, "message": "South solves Bridges."}
+    ]
+  }
+}

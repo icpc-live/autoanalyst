@@ -296,6 +296,23 @@ Results are independent idempotent writes. An explicit checkpoint records the hi
 
 For example, if sequences 103 and 104 finish before 100–102, their results may be stored immediately. The checkpoint stays at 99 until the gap closes. Live writes from a single event can become visible at different times. Staged writes remain private. Workers never need a shared task queue to receive the same input.
 
+### Durable completion in M2.3
+
+The internal API accepts two independent operations. Each verifies the current session and its responsibilities under a database lock and checks the staged generation and input bounds in the same transaction.
+
+| Request | Meaning |
+|---|---|
+| `POST /generations/{g}/analysis` | Store [one successful evaluation](../api/src/test/resources/contracts/v1/analysis-write.json). The receipt identifies its sequence and subject. Candidates stay private. |
+| `PUT /generations/{g}/workers/{workerId}/checkpoint` | Confirm [an inclusive range](../api/src/test/resources/contracts/v1/checkpoint-write.json) of completed inputs. The response is the [current progress](../api/src/test/resources/contracts/v1/worker-progress.json), including all remaining gaps. |
+
+An evaluation is unique within a contest and generation by input sequence, rule ID, algorithm version, configuration hash and subject. Store the original session as provenance. Dependencies currently reference input sequences through that evaluation. Identical retries succeed even after an authorized transfer. A conflicting payload for the same evaluation or an extra subject after completion returns HTTP 409. Later input positions can record new evaluations of the same subject.
+
+For each range the worker lists every assigned rule exactly once and names the complete set of evaluated `(sequence, subject)` pairs for that rule. The API verifies exact agreement with stored results. An empty list explicitly declares that the rule had no subjects in this range. A subject evaluated with zero candidates still needs a result. A failed or deferred evaluation leaves its input incomplete. Katalyzer determines applicability and the required subjects. The API also requires a scoreboard from the submitting session covering the range if it owns that role. Missing work returns HTTP 409 and leaves progress unchanged.
+
+PostgreSQL merges successfully verified ranges with `int8multirange`. The first missing sequence minus one is `committedThrough`, or the generation head if all inputs are complete. `lag` is the head minus that checkpoint, so it includes work completed beyond a gap. `incomplete` lists only the actual gaps. `GET /workers` includes this information in each current session’s `progress` when a staged generation is available. Heartbeats track reception independently.
+
+The worker ID, scoreboard responsibility and sorted rule assignments define checkpoint compatibility within a generation. Reordering rules preserves progress. Changing an assignment starts separate coverage. A new session rebuilds in-memory state from zero, reuses matching results and explicitly acknowledges unfinished ranges. In M2.3 the packaged worker acknowledges scoreboard-only work after the API accepts the snapshot and confirms empty work after replay when it has no responsibilities. Workers with rule declarations await rule execution in M3.
+
 ## Analysis and commentary
 
 ### Subjects, outcomes and identity
