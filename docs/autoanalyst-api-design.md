@@ -66,6 +66,7 @@ One Ktor service has two listeners backed by the same domain services. The propo
 
 | Representative paths | Purpose |
 |---|---|
+| `/status` | Operational diagnostics for the configured contest, initially database availability |
 | `/state`, `/teams`, `/problems`, `/submissions`, `/submissions/{id}/history` | Read effective contest data, current submission results and observed transitions |
 | `/submissions/{id}/files` | Retrieve available source archives or file representations for analysis |
 | `/generations`, `/generations/{g}`, `/workers` | Discover active and staged generations, source synchronization, ownership, checkpoints and lag |
@@ -103,6 +104,8 @@ Use finite timeouts for ordinary requests and independent connection and streami
 ### Specification and clients
 
 Generate OpenAPI 3.1 from Ktor routes and Kotlin serialization models. Supply explicit schemas, examples and errors where inference is incomplete, especially for discriminated events, optional fields and custom serializers. Describe NDJSON endpoints and register individual frame schemas. Handwritten protocol guides explain ordering, reconnects, activation, failures and corrections. Serve the specification and locally bundled Swagger UI on the internal listener only.
+
+The internal listener serves the generated document at `/api/v1/openapi.json` and Swagger UI at `/swagger`. The [first contract](../README.md#internal-api) exposes `GET /api/v1/contests/{contestId}/status` before ingestion begins. For the configured ID, return HTTP 200 with the ID and a live database availability check. During an outage this lets operators read diagnostics while readiness returns 503. An unknown contest returns HTTP 404 and a JSON error with a stable code and message.
 
 Generate and commit iCAT types with `openapi-typescript`. A Gradle task regenerates them and CI checks freshness. Keep browser HTTP and NDJSON handling handwritten. Verify serialized examples against both clients, including differences between omitted properties and explicit nulls. Define a lossless wire encoding for counters that could exceed JavaScript's safe integer range. Keep contract fixtures for durable events, snapshots and external CLICS messages. Automated OpenAPI compatibility comparisons can wait.
 

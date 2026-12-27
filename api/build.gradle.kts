@@ -7,8 +7,15 @@ application {
     mainClass = "org.icpclive.autoanalyst.api.MainKt"
 }
 
+val swaggerAssets = configurations.create("swaggerAssets") { isTransitive = false }
+
 dependencies {
+    implementation(project(":api-model"))
     implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.content.negotiation)
+    implementation(libs.ktor.server.routing.openapi)
+    implementation(libs.ktor.serialization.json)
+    swaggerAssets(libs.swagger.ui)
     implementation(libs.hoplite.core)
     implementation(libs.hoplite.yaml)
     implementation(libs.snakeyaml)
@@ -19,6 +26,7 @@ dependencies {
     runtimeOnly(libs.flyway.postgres)
     runtimeOnly(libs.logback.classic)
 
+    testImplementation(project(":api-client"))
     testImplementation(libs.zonky) {
         exclude(group = "io.zonky.test.postgres")
     }
@@ -27,6 +35,13 @@ dependencies {
 }
 
 tasks.processResources {
+    from({ zipTree(swaggerAssets.singleFile) }) {
+        include("META-INF/resources/webjars/swagger-ui/*/swagger-ui.css")
+        include("META-INF/resources/webjars/swagger-ui/*/swagger-ui-bundle.js")
+        include("META-INF/resources/webjars/swagger-ui/*/swagger-ui-bundle.js.LICENSE.txt")
+        includeEmptyDirs = false
+        eachFile { path = "swagger/$name" }
+    }
     // A versioned baseline makes Flyway check the schema checksum on every startup.
     filesMatching("schema.sql") {
         path = "db/migration/V1__schema.sql"

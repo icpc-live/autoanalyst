@@ -44,13 +44,15 @@ internal class Database private constructor(private val pool: HikariDataSource) 
                 connectTimeout = 5
                 applicationName = "autoanalyst-api"
             }
-            val pool = HikariDataSource(HikariConfig().apply {
-                dataSource = postgres
-                poolName = "autoanalyst"
-                minimumIdle = 1
-                connectionTimeout = 3000
-                validationTimeout = 1000
-            })
+            val pool = HikariDataSource(
+                HikariConfig().apply {
+                    dataSource = postgres
+                    poolName = "autoanalyst"
+                    minimumIdle = 1
+                    connectionTimeout = 3000
+                    validationTimeout = 1000
+                },
+            )
             try {
                 migrate(pool)
                 return Database(pool)

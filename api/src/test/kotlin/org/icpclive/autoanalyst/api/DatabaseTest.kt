@@ -102,8 +102,7 @@ class DatabaseTest {
         migrate(source, "filesystem:$directory")
     }
 
-    private fun TestDatabase.open() =
-        Database.open(DatabaseConfig(name, "postgres", directory.resolve("unused"), port = port), Secret("test"))
+    private fun TestDatabase.open() = Database.open(DatabaseConfig(name, "postgres", directory.resolve("unused"), port = port), Secret("test"))
 
     private fun TestDatabase.hasTable(table: String) = source.connection.use { connection ->
         connection.metaData.getTables(null, "public", table, null).use { it.next() }

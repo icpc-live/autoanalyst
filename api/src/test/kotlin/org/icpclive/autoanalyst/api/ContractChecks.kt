@@ -1,0 +1,77 @@
+package org.icpclive.autoanalyst.api
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.icpclive.autoanalyst.client.ApiException
+import org.icpclive.autoanalyst.client.AutoAnalystClient
+import org.icpclive.autoanalyst.model.ApiError
+import org.icpclive.autoanalyst.model.ContestStatus
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+private fun fixture(name: String): JsonElement {
+    val resource = requireNotNull(ContestStatus::class.java.getResource("/contracts/v1/$name.json"))
+    return Json.parseToJsonElement(resource.readText())
+}
+
+private fun JsonElement.at(vararg keys: String) = keys.fold(this) { node, key -> node.jsonObject.getValue(key) }
+
+internal fun verifyContract(baseUrl: String) {
+    val healthy = fixture("status")
+    val unknown = fixture("unknown-contest")
+    HttpClient.newHttpClient().use { http ->
+        fun get(path: String, status: Int = 200): JsonElement {
+            val request = HttpRequest.newBuilder(URI.create("$baseUrl/api/v1/$path"))
+                .timeout(Duration.ofSeconds(5))
+                .build()
+            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            assertEquals(status, response.statusCode())
+            assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"))
+            return Json.parseToJsonElement(response.body())
+        }
+        assertEquals(healthy, get("contests/practice/status"))
+        assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
+
+        val spec = get("openapi.json")
+        assertTrue(spec.at("openapi").jsonPrimitive.content.startsWith("3.1."))
+        val operation = spec.at("paths", "/api/v1/contests/{contestId}/status", "get")
+        val parameter = operation.at("parameters").jsonArray.single()
+        assertEquals("contestId", parameter.at("name").jsonPrimitive.content)
+        assertEquals("path", parameter.at("in").jsonPrimitive.content)
+        assertEquals("true", parameter.at("required").jsonPrimitive.content)
+
+        fun response(code: String, type: String, example: JsonElement) {
+            val content = operation.at("responses", code, "content", "application/json")
+            assertEquals("#/components/schemas/$type", content.at("schema", "\$ref").jsonPrimitive.content)
+            assertEquals(example, content.at("examples").jsonObject.values.single().at("value"))
+            val schema = spec.at("components", "schemas", type)
+            assertEquals(example.jsonObject.keys, schema.at("properties").jsonObject.keys)
+            assertEquals(example.jsonObject.keys, schema.at("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        }
+        response("200", "ContestStatus", healthy)
+        response("404", "ApiError", unknown)
+    }
+
+    AutoAnalystClient(baseUrl).use { client ->
+        runBlocking {
+            val status = client.contestStatus("practice")
+            assertEquals(Json.decodeFromJsonElement<ContestStatus>(healthy), status)
+            assertEquals(healthy, Json.encodeToJsonElement(status))
+            val failure = assertFailsWith<ApiException> { client.contestStatus("missing") }
+            assertEquals(404, failure.status)
+            assertEquals(Json.decodeFromJsonElement<ApiError>(unknown), failure.error)
+        }
+    }
+}

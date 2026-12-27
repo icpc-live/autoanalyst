@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API currently supports configuration validation, PostgreSQL startup and health checks. Contest processing is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API currently supports configuration validation, PostgreSQL startup, health checks and a versioned contest status resource. Contest ingestion is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -22,7 +22,7 @@ Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository
 ./gradlew build
 ```
 
-The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged API tests. Both run during `check` and `build`.
+The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged API tests. Both run during `check` and `build`. Run `./gradlew lint` to check Kotlin compilation and style or `./gradlew format` to apply ktlint fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
 
 Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. Tests need no Docker, local database installation or contest credentials.
 
@@ -54,6 +54,34 @@ curl -i http://127.0.0.1:8100/health/ready
 Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners and a working database connection. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
 
 The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
+
+## Internal API
+
+Open [Swagger UI](http://127.0.0.1:8100/swagger) on the running internal server. It loads the [generated OpenAPI 3.1 document](http://127.0.0.1:8100/api/v1/openapi.json) and all its assets locally. Try the status request with the contest ID from `common.yaml`.
+
+```sh
+curl http://127.0.0.1:8100/api/v1/contests/practice/status
+```
+
+```json
+{"contestId":"practice","databaseAvailable":true}
+```
+
+The status response stays readable during a database outage and reports `databaseAvailable: false`. A different contest ID returns HTTP 404 with code `contest_not_found`. The external listener exposes neither the status resource nor these documentation routes.
+
+Kotlin consumers depend on `:api-client` and reuse one `AutoAnalystClient` per server. Call the suspending method from a coroutine and close the client on shutdown.
+
+```kotlin
+import org.icpclive.autoanalyst.client.AutoAnalystClient
+
+suspend fun main() {
+    AutoAnalystClient("http://127.0.0.1:8100").use { client ->
+        println(client.contestStatus("practice"))
+    }
+}
+```
+
+Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [route descriptions](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
 
 ## Reference contest
 

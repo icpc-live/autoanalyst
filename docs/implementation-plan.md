@@ -16,9 +16,10 @@ The first runnable target is a local replay driving real standings (M2). M3 make
   - Verified `./gradlew --offline --warning-mode=fail clean build` on JDK 21. Eight tests cover configuration, secret handling, CLI exit codes, listener isolation, bind failure and SIGTERM. The [packaged CLI](../README.md#run-the-api) also validated the example directory. Database connectivity follows in M0.4.
 - [x] **M0.4** Set up Jdbi over JDBC and HikariCP. Initialize an empty PostgreSQL database from `schema.sql` and establish its Flyway baseline. Exercise repeat startup, rollback and failure on invalid history. Use a pinned Zonky embedded PostgreSQL distribution, sharing a server and cloning a template database per integration test. Verify Linux x86-64 and Apple Silicon development support.
   - Verified `./gradlew --offline --warning-mode=fail clean build` on Apple Silicon with five unit tests and eleven integration tests. The six `DatabaseTest` cases also passed on an emulated Debian x86-64 guest using JRE 21 and the Linux PostgreSQL 18.7 binary. The packaged API retained committed data after restart, rejected a changed schema checksum before binding either listener and recovered readiness after a database outage.
-- [ ] **M0.5** Introduce the first versioned resource, Kotlin client, serialization fixture, generated OpenAPI document and local Swagger UI. Start the [build checks](#build-and-ci) with the working tasks.
+- [x] **M0.5** Introduce the first versioned resource, Kotlin client, serialization fixture, generated OpenAPI document and local Swagger UI. Start the [build checks](#build-and-ci) with the working tasks.
+  - Verified [contest status](../README.md#internal-api) with the CIO client and both JSON fixtures. Used Swagger UI in headless Chrome to execute the request with off-host requests blocked. Checked the push workflow with actionlint.
 
-**Verify** with a fresh checkout, a disposable database and no contest credentials. A valid configuration starts the API twice without data loss. An invalid one exits with a field path and no secret values. The external port cannot serve internal status or API documentation.
+**M0 verification.** Run `./gradlew --offline --warning-mode=fail build` from a clean checkout with dependencies cached. The 19 tests cover repeat startup with a disposable database, data retention, configuration errors without secret values and external listener isolation for status, OpenAPI and Swagger UI.
 
 ## M1 — Ingest and replay a contest
 
@@ -88,7 +89,7 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 ## Build and CI
 
-These are planned root commands. Introduce each task with its first real check. Keep one GitHub Actions workflow running ordinary checks on every push, including the rewrite branch. Use local fixtures, no live credentials and no Docker dependency for ordinary tests. Retain test reports and sanitized failure diagnostics.
+The [push workflow](../.github/workflows/build.yml) runs the working checks on every branch. The Kotlin tasks below are available now. Add frontend checks, browser scenarios and type generation in M5 with their first real inputs. Use local fixtures, no live credentials and no Docker dependency for ordinary tests. Retain test reports and sanitized failure diagnostics.
 
 | Command | Purpose |
 |---|---|

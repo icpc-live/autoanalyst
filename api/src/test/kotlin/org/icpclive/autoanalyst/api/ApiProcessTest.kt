@@ -1,5 +1,8 @@
 package org.icpclive.autoanalyst.api
 
+import kotlinx.coroutines.runBlocking
+import org.icpclive.autoanalyst.client.AutoAnalystClient
+import org.icpclive.autoanalyst.model.ContestStatus
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetSocketAddress
@@ -65,6 +68,28 @@ class ApiProcessTest {
     }
 
     @Test
+    fun internalContractMatchesThePackagedApi() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        runApi("serve") { process ->
+            awaitStartup(process)
+            verifyContract("http://127.0.0.1:$internal")
+            for (path in listOf(
+                "/api/v1/contests/practice/status",
+                "/api/v1/openapi.json",
+                "/swagger",
+                "/swagger/swagger-ui.css",
+                "/swagger/swagger-ui-bundle.js",
+            )) {
+                assertEquals(200, status(internal, path), path)
+                assertEquals(404, status(external, path, hostPort = internal), path)
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun temporaryDatabaseOutageAffectsOnlyReadiness() {
         val (internal, external) = ports()
         val db = TestDatabase()
@@ -75,6 +100,9 @@ class ApiProcessTest {
             db.withConnectionsDisabled {
                 assertEquals(503, status(internal, "/health/ready"))
                 assertEquals(200, status(internal, "/health/live"))
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    assertEquals(ContestStatus("practice", false), runBlocking { client.contestStatus("practice") })
+                }
             }
             // The pool may still be replacing connections that died during the outage.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)

@@ -2,12 +2,15 @@ package org.icpclive.autoanalyst.api
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.application.install
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -48,7 +51,9 @@ internal fun serve(config: Configuration, database: Database) {
     }
 
     start("internal", config.api.internal) {
+        install(ContentNegotiation) { json() }
         routing {
+            contestApi(config.common.contestId, database)
             get("/health/live") {
                 call.respondText("live", ContentType.Text.Plain)
             }

@@ -60,6 +60,7 @@ internal fun checkKeys(file: Path, node: Node, prefix: String) {
                 checkKeys(file, entry.valueNode, "$prefix$key.")
             }
         }
+
         is SequenceNode -> node.value.forEachIndexed { i, item -> checkKeys(file, item, "$prefix$i.") }
     }
 }
