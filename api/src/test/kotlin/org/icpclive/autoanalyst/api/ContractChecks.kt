@@ -12,6 +12,7 @@ import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
@@ -31,6 +32,12 @@ private fun fixture(name: String): JsonElement {
 
 private fun JsonElement.at(vararg keys: String) = keys.fold(this) { node, key -> node.jsonObject.getValue(key) }
 
+internal fun verifyScoreboardContract(board: Scoreboard) {
+    val sample = fixture("scoreboard")
+    val expected = Json.decodeFromJsonElement<Scoreboard>(sample)
+    assertEquals(sample, Json.encodeToJsonElement(board.copy(generatedAt = expected.generatedAt)))
+}
+
 internal fun verifyReplayContract(baseUrl: String) {
     val base = "$baseUrl/api/v1/contests/practice/generations"
     HttpClient.newHttpClient().use { http ->
@@ -41,6 +48,12 @@ internal fun verifyReplayContract(baseUrl: String) {
             return response.body()
         }
         assertEquals(fixture("generation"), Json.parseToJsonElement(read("/1")))
+        val malformed = HttpRequest.newBuilder(URI.create("$base/1/scoreboard"))
+            .header("Content-Type", "application/json")
+            .header("Content-Encoding", "gzip")
+            .PUT(HttpRequest.BodyPublishers.ofString("invalid"))
+            .build()
+        assertEquals(400, http.send(malformed, HttpResponse.BodyHandlers.discarding()).statusCode())
         val stream = read("/1/event-feed")
         assertTrue(stream.endsWith("\n"))
         val frames = stream.trimEnd().lines().map(Json::parseToJsonElement)
@@ -89,6 +102,11 @@ internal fun verifyContract(baseUrl: String) {
         val generations = "/api/v1/contests/{contestId}/generations"
         assertEquals("listGenerations", spec.at("paths", generations, "get", "operationId").jsonPrimitive.content)
         assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
+        val board = "$generations/{generationId}/scoreboard"
+        assertEquals("getGenerationScoreboard", spec.at("paths", board, "get", "operationId").jsonPrimitive.content)
+        val put = spec.at("paths", board, "put")
+        assertEquals("submitScoreboard", put.at("operationId").jsonPrimitive.content)
+        assertEquals("#/components/schemas/ScoreboardWrite", put.at("requestBody", "content", "application/json", "schema", "\$ref").jsonPrimitive.content)
         val feed = spec.at("paths", "$generations/{generationId}/event-feed", "get")
         assertEquals("replayGeneration", feed.at("operationId").jsonPrimitive.content)
         assertEquals("string", feed.at("responses", "200", "content", "application/x-ndjson", "schema", "type").jsonPrimitive.content)

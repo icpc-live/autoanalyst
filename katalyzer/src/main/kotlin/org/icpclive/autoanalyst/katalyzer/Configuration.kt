@@ -10,6 +10,7 @@ import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.icpclive.autoanalyst.model.v1.validWorkerId
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.UUID
 
 internal data class RuleConfig(val type: String, val version: String, val settings: Map<String, String> = emptyMap()) {
@@ -20,9 +21,9 @@ internal data class RuleConfig(val type: String, val version: String, val settin
     }
 }
 
-internal data class WorkerConfig(val scoreboard: Boolean, val rules: List<RuleConfig> = emptyList())
+internal data class WorkerConfig(val scoreboard: Boolean, val rules: List<RuleConfig> = emptyList(), val scoreboardMinInterval: Duration = Duration.ofSeconds(2))
 
-internal data class Configuration(val common: CommonConfig, val registration: WorkerRegistration)
+internal data class Configuration(val common: CommonConfig, val registration: WorkerRegistration, val scoreboardMinIntervalMs: Long)
 
 internal fun loadConfiguration(directory: Path, id: String, replace: String?): Configuration {
     if (!validWorkerId(id)) throw ConfigError("Invalid worker ID")
@@ -32,5 +33,8 @@ internal fun loadConfiguration(directory: Path, id: String, replace: String?): C
     val worker = readYaml<WorkerConfig>(file)
     val registration = WorkerRegistration(id, UUID.randomUUID().toString(), worker.scoreboard, worker.rules.map { it.assignment() }, replace)
     if (!registration.valid()) throw ConfigError("$file: check duplicate rule types, versions and replacement session ID")
-    return Configuration(common, registration)
+    if (worker.scoreboardMinInterval !in Duration.ZERO..Duration.ofMillis(Long.MAX_VALUE)) {
+        throw ConfigError("$file: scoreboardMinInterval must be nonnegative and fit in milliseconds")
+    }
+    return Configuration(common, registration, worker.scoreboardMinInterval.toMillis())
 }

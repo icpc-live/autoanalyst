@@ -10,13 +10,16 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
@@ -31,13 +34,18 @@ import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.Scoreboard
+import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
+import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.icpclive.autoanalyst.model.v1.WorkerRelease
 import org.icpclive.autoanalyst.model.v1.WorkerSession
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.zip.GZIPOutputStream
 
 class IncompleteFeed : IllegalStateException("Worker feed ended before synchronization")
 
@@ -99,6 +107,23 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
         contentType(ContentType.Application.Json)
         setBody(WorkerRelease(sessionId))
     }.checked().body()
+
+    suspend fun scoreboard(contestId: String, generationId: Long): Scoreboard? = try {
+        http.get { contestPath(contestId, "generations", generationId.toString(), "scoreboard") }.checked().body<Scoreboard>()
+    } catch (e: ApiException) {
+        if (e.status == 404 && e.error?.code == "scoreboard_unavailable") null else throw e
+    }
+
+    suspend fun submitScoreboard(contestId: String, request: ScoreboardWrite): ScoreboardReceipt {
+        val bytes = ByteArrayOutputStream()
+        GZIPOutputStream(bytes).use { it.write(Json.encodeToString(request).encodeToByteArray()) }
+        return http.put {
+            contestPath(contestId, "generations", request.snapshot.generationId.toString(), "scoreboard")
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.ContentEncoding, "gzip")
+            setBody(bytes.toByteArray())
+        }.checked().body()
+    }
 
     suspend fun generations(contestId: String): List<Generation> = http.get { contestPath(contestId, "generations") }.checked().body()
 

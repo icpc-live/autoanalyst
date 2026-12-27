@@ -62,3 +62,14 @@ CREATE UNIQUE INDEX worker_registration ON public.worker_session (contest_id, (r
 CREATE UNIQUE INDEX current_worker ON public.worker_session (contest_id, worker_id) WHERE closed_at IS NULL;
 CREATE UNIQUE INDEX scoreboard_owner ON public.worker_session (contest_id)
     WHERE closed_at IS NULL AND registration->>'scoreboard' = 'true';
+
+-- Keep one replaceable snapshot per generation, independent of worker checkpoints.
+CREATE TABLE public.scoreboard (
+    contest_id text NOT NULL,
+    generation_id bigint NOT NULL,
+    session_id text NOT NULL,
+    snapshot jsonb NOT NULL,
+    PRIMARY KEY (contest_id, generation_id),
+    FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation,
+    FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session
+);

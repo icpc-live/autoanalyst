@@ -1,2 +1,3 @@
 scoreboard: true
+scoreboardMinInterval: 2s
 rules: []

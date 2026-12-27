@@ -22,6 +22,10 @@ class ConfigurationTest {
             file.writeText("scoreboard: false\nrules: [$rules]")
             return loadConfiguration(directory, "extra", null).registration.rules.single().configHash
         }
+        file.writeText("scoreboard: true\nscoreboardMinInterval: 500ms")
+        assertEquals(500, loadConfiguration(directory, "extra", null).scoreboardMinIntervalMs)
+        file.writeText("scoreboard: true\nscoreboardMinInterval: -1s")
+        assertFailsWith<ConfigError> { loadConfiguration(directory, "extra", null) }
         val first = read("{type: sample, version: v1, settings: {x: abc, y: def}}")
         assertEquals(first, read("{type: sample, version: v1, settings: {y: def, x: abc}}"))
         assertNotEquals(first, read("{type: sample, version: v1, settings: {x: abc}}"))

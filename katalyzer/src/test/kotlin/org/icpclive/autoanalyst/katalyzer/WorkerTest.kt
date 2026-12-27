@@ -7,10 +7,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.PenaltyRounding
 import org.icpclive.autoanalyst.model.v1.Phase
+import org.icpclive.autoanalyst.model.v1.Scoreboard
+import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
+import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.Scoring
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
@@ -18,33 +22,88 @@ import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.zip.GZIPInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class WorkerTest {
+    private val metadata = ContestMetadata(
+        "practice", Phase.Before(null, null), Scoring.ICPC, 18000000, null,
+        emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+        PenaltyRounding.EACH_SUBMISSION_DOWN_TO_MINUTE, 1200000, true, null, 1.0, false,
+    )
+
+    @Test
+    fun coalescesBurstsAndAcceleratedMinutesAndStillRefreshesAfterStop() = runBlocking {
+        val sent = mutableListOf<Scoreboard>()
+        val publisher = ScoreboardPublisher(3, 7, 2_000) { sent.add(it) }
+        val start = Instant.fromEpochSeconds(0)
+        withContestState { apply ->
+            val running = apply(metadata.copy(phase = Phase.Running(start, null, false), emulationSpeed = 60.0))
+            suspend fun refresh(seq: Long, seconds: Int) = publisher.refresh(ScoreboardInput(seq, running), start + seconds.seconds, seconds * 1000L)
+            refresh(10, 0)
+            refresh(11, 1)
+            refresh(12, 1)
+            refresh(13, 2)
+            refresh(13, 5)
+            assertEquals(listOf(10L, 13L, 13L), sent.map { it.throughSequence })
+            assertEquals(listOf(0L, 120_000L, 300_000L), sent.map { it.contestTimeMs })
+            val stopped = apply(metadata.copy(phase = Phase.Over(start, start + 300.seconds, null)))
+            publisher.refresh(ScoreboardInput(14, stopped), start + 300.seconds, 300_000)
+            publisher.refresh(ScoreboardInput(14, stopped), start + 400.seconds, 400_000)
+            assertEquals(4, sent.size)
+            publisher.refresh(ScoreboardInput(15, stopped), start + 401.seconds, 401_000)
+            assertEquals((8L..12L).toList(), sent.map { it.revision })
+            assertEquals(15L, sent.last().throughSequence)
+            assertEquals(metadata.durationMs, sent.last().contestTimeMs)
+        }
+    }
+
     @Test
     fun interruptedReplayResumesAndNewGenerationStartsAtZero() {
         val worker = WorkerRegistration("main", "launch", true, emptyList())
         val session = Json.encodeToString(WorkerSession("session", "main", true, emptyList(), Instant.fromEpochSeconds(0), null, 0))
-        val metadata = ContestMetadata(
-            "practice", Phase.Before(null, null), Scoring.ICPC, 18000000, null,
-            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
-            PenaltyRounding.EACH_SUBMISSION_DOWN_TO_MINUTE, 1200000, true, null, 1.0, false,
-        )
         val update = Json.encodeToString<WorkerFrame>(WorkerFrame.Update(1, metadata)) + "\n"
         val complete = Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(1)) + "\n"
         val registrations = ConcurrentLinkedQueue<String>()
         val feeds = ConcurrentLinkedQueue<String>()
         val observed = CompletableDeferred<Unit>()
+        val writes = ConcurrentLinkedQueue<ScoreboardWrite>()
+        val accepted = CompletableDeferred<Unit>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var generation = 1
+        var head = 1
         server.createContext("/api/v1/contests/practice/") { exchange ->
             val path = exchange.requestURI.path.substringAfter("/practice/")
-            val body = exchange.requestBody.bufferedReader().readText()
+            val stream = if (exchange.requestHeaders.getFirst("Content-Encoding") == "gzip") GZIPInputStream(exchange.requestBody) else exchange.requestBody
+            val body = stream.bufferedReader().readText()
             var status = 200
             var type = "application/json"
             val response = when (path) {
+                "generations/1/scoreboard", "generations/2/scoreboard" -> {
+                    if (exchange.requestMethod == "GET") {
+                        status = 404
+                        """{"code":"scoreboard_unavailable","message":"No board"}"""
+                    } else {
+                        val request = Json.decodeFromString<ScoreboardWrite>(body)
+                        writes.add(request)
+                        when (writes.size) {
+                            1 -> status = 503
+
+                            // Lose the reply to the first delivery.
+                            2 -> generation = 2
+
+                            3 -> head = 2
+
+                            // A later update while the contest clock is stopped.
+                            4 -> accepted.complete(Unit)
+                        }
+                        Json.encodeToString(ScoreboardReceipt(request.snapshot.revision, request.snapshot.throughSequence))
+                    }
+                }
+
                 "workers" -> {
                     registrations.add(body)
                     if (registrations.size == 1) status = 503
@@ -53,13 +112,13 @@ class WorkerTest {
 
                 "workers/main/heartbeat" -> {
                     val heartbeat = Json.decodeFromString<WorkerHeartbeat>(body)
-                    if (heartbeat.generationId == 2L && heartbeat.receivedThrough == 1L) observed.complete(Unit)
+                    if (heartbeat.generationId == 2L && heartbeat.receivedThrough == 2L) observed.complete(Unit)
                     session
                 }
 
                 "workers/main/release" -> session
 
-                "generations" -> """[{"id":$generation,"state":"staged","throughSequence":1}]"""
+                "generations" -> """[{"id":$generation,"state":"staged","throughSequence":$head}]"""
 
                 else -> {
                     feeds.add("$path?${exchange.requestURI.query}")
@@ -68,12 +127,14 @@ class WorkerTest {
                         1 -> update
 
                         // EOF before the marker.
-                        2 -> {
-                            generation = 2
-                            complete
-                        }
+                        2 -> complete
 
-                        else -> update + complete
+                        3 -> update + complete
+
+                        else -> {
+                            val change = WorkerFrame.Update(2, metadata.copy(name = "corrected"))
+                            Json.encodeToString<WorkerFrame>(change) + "\n" + Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(2)) + "\n"
+                        }
                     }
                 }
             }.toByteArray()
@@ -85,14 +146,20 @@ class WorkerTest {
         try {
             AutoAnalystClient("http://127.0.0.1:${server.address.port}").use { client ->
                 runBlocking {
-                    val job = launch { Worker(client, "practice", worker).run() }
-                    withTimeout(10_000) { observed.await() }
+                    val job = launch { Worker(client, "practice", worker, 2_000).run() }
+                    withTimeout(10_000) {
+                        observed.await()
+                        accepted.await()
+                    }
                     job.cancelAndJoin()
                 }
             }
+            assertEquals(listOf(1L, 1L, 2L, 2L), writes.map { it.snapshot.generationId })
+            assertEquals(writes.first(), writes.elementAt(1))
+            assertEquals(listOf(1L, 1L, 1L, 2L), writes.map { it.snapshot.revision })
             assertEquals(List(2) { Json.encodeToString(worker) }, registrations.toList())
             assertEquals(
-                listOf("generations/1/event-feed?after=0", "generations/1/event-feed?after=1", "generations/2/event-feed?after=0"),
+                listOf("generations/1/event-feed?after=0", "generations/1/event-feed?after=1", "generations/2/event-feed?after=0", "generations/2/event-feed?after=1"),
                 feeds.toList(),
             )
         } finally {

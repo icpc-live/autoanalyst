@@ -9,6 +9,7 @@ application {
 
 dependencies {
     implementation(project(":api-client"))
+    implementation(project(":live-v3-adapter"))
     implementation(project(":config"))
     implementation(libs.coroutines)
     implementation(libs.slf4j)

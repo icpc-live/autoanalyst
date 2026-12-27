@@ -1,23 +1,27 @@
 package org.icpclive.autoanalyst.katalyzer
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.icpclive.autoanalyst.adapter.ScoringState
+import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.client.IncompleteFeed
-import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.GenerationState
-import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import java.io.IOException
 
-private suspend fun <T> retryTransient(action: suspend () -> T): T {
+internal suspend fun <T> retryTransient(action: suspend () -> T): T {
     var backoff = 250L
     while (true) {
         try {
@@ -33,27 +37,14 @@ private suspend fun <T> retryTransient(action: suspend () -> T): T {
 
 private class Replay(val generation: Long) {
     var cursor = 0L
-    var synchronized = false
-    private var metadata: ContestMetadata? = null
-    private val runs = mutableMapOf<String, Run>()
-
-    fun apply(frame: WorkerFrame.Update) {
-        when (val update = frame.data) {
-            is ContestMetadata -> metadata = update
-            is Run -> runs[update.id] = update
-        }
-        cursor = frame.sequence
-    }
-
-    fun complete() {
-        checkNotNull(metadata)
-        synchronized = true
-        log.atInfo().addKeyValue("generation", generation).addKeyValue("throughSequence", cursor)
-            .addKeyValue("submissions", runs.size).log("replay_complete")
-    }
 }
 
-internal class Worker(private val client: AutoAnalystClient, private val contest: String, private val registration: WorkerRegistration) {
+internal class Worker(
+    private val client: AutoAnalystClient,
+    private val contest: String,
+    private val registration: WorkerRegistration,
+    private val minIntervalMs: Long,
+) {
     private val id = registration.workerId
     private var replay: Replay? = null
 
@@ -69,8 +60,8 @@ internal class Worker(private val client: AutoAnalystClient, private val contest
                     }
                 }
                 while (true) {
-                    retryTransient { discoverAndReplay() }
-                    delay(1_000)
+                    val generation = discover()
+                    if (generation == null) delay(1_000) else follow(generation.id, session)
                 }
             }
         } finally {
@@ -95,24 +86,55 @@ internal class Worker(private val client: AutoAnalystClient, private val contest
         }
     }
 
-    private suspend fun discoverAndReplay() {
-        val generation = client.generations(contest).firstOrNull { it.state == GenerationState.STAGED } ?: return
-        val state = replay?.takeIf { it.generation == generation.id } ?: Replay(generation.id).also {
-            replay = it
-            log.atInfo().addKeyValue("generation", generation.id).addKeyValue("after", 0).log("replay_started")
-        }
-        if (state.synchronized && state.cursor == generation.throughSequence) return
-        state.synchronized = false
+    private suspend fun discover() = retryTransient {
+        client.generations(contest).firstOrNull { it.state == GenerationState.STAGED }
+    }
+
+    private suspend fun follow(generation: Long, session: String) = coroutineScope {
+        val progress = Replay(generation)
+        replay = progress
+        log.atInfo().addKeyValue("generation", generation).addKeyValue("after", 0).log("replay_started")
+        val changes = MutableStateFlow<ScoreboardInput?>(null)
+        var publisher: Job? = null
         try {
-            client.eventFeed(contest, generation.id, state.cursor).collect { frame ->
-                when (frame) {
-                    is WorkerFrame.Update -> state.apply(frame)
-                    is WorkerFrame.SyncComplete -> Unit // The client also checks for unexpected trailing frames.
+            withContestState { apply ->
+                var state: ScoringState? = null
+                while (true) {
+                    retryTransient {
+                        client.eventFeed(contest, generation, progress.cursor).collect { frame ->
+                            if (frame is WorkerFrame.Update) {
+                                state = apply(frame.data)
+                                progress.cursor = frame.sequence
+                            }
+                        }
+                    }
+                    // The client has verified both the boundary and EOF. Never submit
+                    // intermediate standings from a partial replay.
+                    val complete = checkNotNull(state)
+                    log.atInfo().addKeyValue("generation", generation).addKeyValue("throughSequence", progress.cursor)
+                        .addKeyValue("submissions", complete.submissionCount).log("replay_complete")
+                    if (registration.scoreboard) {
+                        val input = ScoreboardInput(progress.cursor, complete)
+                        if (publisher == null) {
+                            publisher = launch(Dispatchers.Default) {
+                                publishScoreboards(client, contest, generation, id, session, minIntervalMs, input, changes)
+                            }
+                        } else {
+                            changes.value = input
+                        }
+                    }
+                    while (true) {
+                        delay(1_000)
+                        val latest = discover() ?: continue
+                        if (latest.id != generation) return@withContestState
+                        if (latest.throughSequence > progress.cursor) break
+                    }
                 }
             }
-            state.complete()
         } catch (e: ApiException) {
             if (e.status != 410) throw e
+        } finally {
+            publisher?.cancelAndJoin()
             replay = null
         }
     }

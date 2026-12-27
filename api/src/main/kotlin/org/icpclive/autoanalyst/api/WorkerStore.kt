@@ -29,6 +29,16 @@ private fun ResultSet.session(): WorkerSession {
     )
 }
 
+// Hold the session lock until the write commits so replacement cannot race an authorized writer.
+internal fun Handle.currentSession(contestId: String, worker: String, session: String): WorkerSession = createQuery(
+    """
+        SELECT * FROM worker_session
+        WHERE contest_id = :contest AND worker_id = :worker AND session_id = :session AND closed_at IS NULL
+        FOR UPDATE
+    """.trimIndent(),
+).bind("contest", contestId).bind("worker", worker).bind("session", session)
+    .map { row, _ -> row.session() }.findOne().orElseThrow { WorkerConflict() }
+
 internal class WorkerStore(private val database: Database, private val contestId: String, private val requiredWorkers: List<String>) {
     private fun sessions(handle: Handle) = handle.createQuery(
         "SELECT * FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL ORDER BY worker_id",
@@ -92,15 +102,7 @@ internal class WorkerStore(private val database: Database, private val contestId
     }
 
     suspend fun heartbeat(worker: String, request: WorkerHeartbeat): WorkerSession = database.transaction { handle ->
-        val current = handle.createQuery(
-            """
-            SELECT * FROM worker_session
-            WHERE contest_id = :contest AND worker_id = :worker AND session_id = :session AND closed_at IS NULL
-            FOR UPDATE
-            """.trimIndent(),
-        ).bind("contest", contestId).bind("worker", worker).bind("session", request.sessionId)
-            .map { row, _ -> row.session() }.findOne().orElseThrow { WorkerConflict() }
-
+        val current = handle.currentSession(contestId, worker, request.sessionId)
         val generation = request.generationId
         val through = request.receivedThrough
         if (generation == null) {

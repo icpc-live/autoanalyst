@@ -384,6 +384,16 @@ Replace the latest snapshot per generation atomically. Accept identical retries 
 - Keep one calculation in flight, based on consistent immutable state. Schedule a follow-up if changes arrive meanwhile. Keep ingestion and rule processing independent.
 - Suppress intermediate snapshot submissions during replay. Produce a complete snapshot at the activation boundary even if rate limiting would delay it.
 
+### Staged snapshots in M2.2
+
+Katalyzer reconstructs one native state per generation. It applies live-v3 computed data in stream order, including visibility, first solves and IOI score differences. The API has already applied freeze filtering, so the worker preserves verdicts released on thaw. After the client verifies a complete replay, the scoreboard owner starts a single publisher with that immutable state. Later completed batches replace any queued calculation. The publisher retries the same revision, timestamp and contents after a transient failure.
+
+`GET /generations/{g}/scoreboard` returns the [latest v1 snapshot](../api/src/test/resources/contracts/v1/scoreboard.json) for an explicitly selected generation. Before the first submission it returns HTTP 404 with `scoreboard_unavailable`. A replacement worker reads the latest revision and starts with the next one after rebuilding from zero. Only the internal listener exposes staged standings.
+
+`PUT /generations/{g}/scoreboard` takes gzip-compressed JSON with `workerId`, `sessionId` and `snapshot`. The API limits decompressed requests to 16 MiB. It locks the current session and generation, checks the input position, team and problem IDs and scoring format, and stores one snapshot in PostgreSQL. The receipt contains `revision` and `throughSequence`. An identical retry by the owner returns the same receipt. Invalid snapshots return HTTP 400, conflicting writes return 409 and retired generations return 410. A snapshot never advances a worker checkpoint.
+
+Rows follow native ranking order, including ties and rank zero for out-of-contest teams. Each row carries the native total score, `penaltyMs` and ordered per-problem results. ICPC cells report wrong and pending attempts, solve time or latest attempt time, and first-solve status. For each unsolved problem of a ranked team, the worker adds a hypothetical acceptance at the snapshot contest time and asks the native calculator to rerank the field. `potential.marginMs` is the penalty advantage over the next ranked competitor with the same score, including zero for a tie. It is null when there is no such competitor. IOI cells report score, total and pending attempts and first-best status.
+
 ## Code Analyzer and file mappings
 
 Team backup collection and Git remain separate from contest ingestion. The analyzer detects language, file modifications, editor autosaves and line changes. A useful observation may have no Git diff. Persist raw observations independently of problem attribution and contest generation.

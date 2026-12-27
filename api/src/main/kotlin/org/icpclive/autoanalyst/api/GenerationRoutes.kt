@@ -21,7 +21,7 @@ private val ndjson = ContentType("application", "x-ndjson")
 private val unknownGeneration = ApiError("generation_not_found", "Generation not found")
 private val invalidCursor = ApiError("invalid_cursor", "Expected one nonnegative after value within this generation")
 
-private suspend fun RoutingCall.resolveGeneration(contestId: String, store: GenerationStore): Generation? {
+internal suspend fun RoutingCall.resolveGeneration(contestId: String, store: GenerationStore): Generation? {
     if (pathParameters["contestId"] != contestId) {
         respond(HttpStatusCode.NotFound, unknownContest)
         return null

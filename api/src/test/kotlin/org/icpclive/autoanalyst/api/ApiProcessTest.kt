@@ -11,6 +11,7 @@ import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
+import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.junit.jupiter.api.Tag
@@ -29,6 +30,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Tag("integration")
@@ -224,15 +226,31 @@ class ApiProcessTest {
                     }
                     try {
                         assertEquals(listOf("main"), client.workers("practice").requiredWorkers)
+                        suspend fun board() = client.scoreboard("practice", generation.id)
+                        assertNull(board())
+                        assertEquals(404, status(external, "/api/v1/contests/practice/generations/1/scoreboard"))
                         val first = start("main", "first")
                         val extra = start("extra", "extra")
                         awaitCondition { caughtUp() }
+                        awaitCondition { board() != null }
+                        val snapshot = checkNotNull(board())
+                        verifyScoreboardContract(snapshot)
                         val original = sessions()
                         val old = original.getValue("main")
                         assertTrue(old.scoreboard)
                         assertEquals("sample", original.getValue("extra").rules.single().ruleId)
+                        val write = ScoreboardWrite("main", old.sessionId, snapshot)
+                        assertEquals(1, client.submitScoreboard("practice", write).revision)
+                        val unauthorized = write.copy(workerId = "extra", sessionId = original.getValue("extra").sessionId)
+                        assertEquals(409, assertFailsWith<ApiException> { client.submitScoreboard("practice", unauthorized) }.status)
+                        val changed = write.copy(snapshot = snapshot.copy(contestTimeMs = 0))
+                        assertEquals(409, assertFailsWith<ApiException> { client.submitScoreboard("practice", changed) }.status)
                         val next = start("main", "next", "--replace-session", old.sessionId)
                         awaitCondition { caughtUp(old.sessionId) }
+                        awaitCondition { board()?.revision == 2L }
+                        val replacement = checkNotNull(board())
+                        assertEquals(snapshot.rows, replacement.rows)
+                        assertEquals(409, assertFailsWith<ApiException> { client.submitScoreboard("practice", write) }.status)
                         assertTrue(first.waitFor(6, TimeUnit.SECONDS))
                         assertEquals(1, first.exitValue())
                         assertContains(directory.resolve("first").readText(), "worker_conflict")

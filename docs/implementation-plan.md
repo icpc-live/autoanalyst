@@ -39,13 +39,15 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 ## M2 — Run Katalyzer and activate standings
 
 - [x] **M2.1** Start a separate Katalyzer process with only API access. Implement registration, exclusive rule and scoreboard ownership, session fencing, heartbeats, generation discovery and independent replay from zero.
-- [ ] **M2.2** Reconstruct live-v3 state and calculate standings. Deliver complete compressed snapshots, including pending counts and potential ranks. Test revision ordering, retries, burst coalescing, contest-minute refreshes and changes after the clock stops.
+- [x] **M2.2** Reconstruct live-v3 state and calculate standings. Deliver complete compressed snapshots, including pending counts and potential ranks. Test revision ordering, retries, burst coalescing, contest-minute refreshes and changes after the clock stops.
 - [ ] **M2.3** Accept results independently. Advance a contiguous checkpoint only through durable work. Show lag and incomplete work. Test out-of-order completion and rejection of stale sessions.
 - [ ] **M2.4** Seal the first synchronization boundary, buffer later events and require the configured workers and final scoreboard through that boundary. Activate atomically, drain buffered input and serve active contest resources.
 
 **M2.1 verification.** All 49 tests passed in the clean offline build with the pinned dependencies. Two packaged Katalyzer processes with only common and worker configuration independently replayed the five reference updates and retained three submissions each. Replacing one session fenced the previous process while the other worker continued heartbeating. Tests also covered competing claims, API storage restart, registration retries, reconnect after early EOF, generation changes and graceful release. The observed cursor grants no durable progress.
 
-**Verify** with two JVM processes and the reference contest. South leads with 7 penalty minutes. North has 32 after a WA and an AC. A missing required worker prevents readiness while an absent optional worker leaves activation possible.
+**M2.2 verification.** The packaged worker uploaded the [reference scoreboard](../api/src/test/resources/contracts/v1/scoreboard.json) through sequence 5. South led with 7 penalty minutes and North had 32. A replacement continued at revision 2. Tests covered rejudgements, pending counts, potential ranks and margins, IOI scores, accelerated minutes, bursts, stopped clocks, gzip retries, persistence and stale writes. The pinned live-v3 composite build passed. After the final refresh scheduling change, all 54 tests passed with the published dependencies.
+
+**Verify activation** with two JVM processes and the reference contest. A missing required worker prevents readiness while an absent optional worker leaves activation possible.
 
 ## M3 — Deliver automatic and human commentary
 

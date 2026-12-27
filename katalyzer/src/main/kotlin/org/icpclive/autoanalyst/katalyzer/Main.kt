@@ -47,7 +47,7 @@ fun main(args: Array<String>) {
             )
             try {
                 AutoAnalystClient(config.common.apiUrl).use { client ->
-                    Worker(client, config.common.contestId, config.registration).run()
+                    Worker(client, config.common.contestId, config.registration, config.scoreboardMinIntervalMs).run()
                 }
             } finally {
                 stopped.countDown()

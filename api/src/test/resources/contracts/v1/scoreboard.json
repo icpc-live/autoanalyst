@@ -1,0 +1,28 @@
+{
+  "generationId": 1,
+  "throughSequence": 5,
+  "revision": 1,
+  "generatedAt": "2024-04-18T15:01:00Z",
+  "contestTimeMs": 18000000,
+  "scoring": "ICPC",
+  "rows": [
+    {
+      "teamId": "2", "rank": 1, "score": 1.0, "penaltyMs": 420000,
+      "problems": [
+        {
+          "type": "icpc", "problemId": "bridges", "pendingAttempts": 0, "lastSubmitTimeMs": 420000,
+          "wrongAttempts": 0, "solved": true, "firstToSolve": true, "potential": null
+        }
+      ]
+    },
+    {
+      "teamId": "1", "rank": 2, "score": 1.0, "penaltyMs": 1920000,
+      "problems": [
+        {
+          "type": "icpc", "problemId": "bridges", "pendingAttempts": 0, "lastSubmitTimeMs": 720000,
+          "wrongAttempts": 1, "solved": true, "firstToSolve": false, "potential": null
+        }
+      ]
+    }
+  ]
+}
