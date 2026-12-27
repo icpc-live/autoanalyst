@@ -15,5 +15,4 @@ database:
 
 ingestion:
   settingsFile: cds/settings.json
-  tuningFiles:
-    - cds/advanced.json
+  tuningFiles: []

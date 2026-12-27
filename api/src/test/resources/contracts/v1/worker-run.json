@@ -1,0 +1,21 @@
+{
+  "type": "update",
+  "sequence": 3,
+  "data": {
+    "type": "run.v1",
+    "id": "102",
+    "teamId": "2",
+    "problemId": "bridges",
+    "contestTimeMs": 420000,
+    "testedTimeMs": 425000,
+    "languageId": "cpp",
+    "accountId": null,
+    "isHidden": false,
+    "result": {
+      "type": "icpc",
+      "verdict": { "shortName": "AC", "addsPenalty": false, "accepted": true },
+      "isFirstToSolveRun": false,
+      "isAfterFirstOk": false
+    }
+  }
+}

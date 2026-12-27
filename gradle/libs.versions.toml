@@ -23,6 +23,8 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 [libraries]
 live-core = { module = "com.github.icpc.live-v3:org.icpclive.cds.core", version.ref = "live" }
 live-clics = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics", version.ref = "live" }
+live-events = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics-api", version.ref = "live" }
+live-ktor = { module = "com.github.icpc.live-v3:org.icpclive.cds.ktor", version.ref = "live" }
 live-codeforces = { module = "com.github.icpc.live-v3:org.icpclive.cds.codeforces", version.ref = "live" }
 live-pcms = { module = "com.github.icpc.live-v3:org.icpclive.cds.pcms", version.ref = "live" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }

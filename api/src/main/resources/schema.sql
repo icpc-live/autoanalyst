@@ -2,3 +2,39 @@ CREATE TABLE public.contest (
     id text PRIMARY KEY CHECK (btrim(id) <> ''),
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE public.generation (
+    contest_id text NOT NULL REFERENCES public.contest,
+    id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
+    state text NOT NULL CHECK (state IN ('staged', 'aborted')),
+    through_sequence bigint NOT NULL CHECK (through_sequence BETWEEN 1 AND 9007199254740991),
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (contest_id, id)
+);
+
+CREATE UNIQUE INDEX one_staged_generation ON public.generation (contest_id) WHERE state = 'staged';
+
+-- A null submission_id is a contest metadata replacement. Every other row is a
+-- complete effective submission replacement, including observed rejudgements.
+CREATE TABLE public.generation_event (
+    contest_id text NOT NULL,
+    generation_id bigint NOT NULL,
+    sequence bigint NOT NULL CHECK (sequence BETWEEN 1 AND 9007199254740991),
+    submission_id text,
+    contest_time_ms bigint,
+    recorded_at timestamptz NOT NULL,
+    payload jsonb NOT NULL,
+    PRIMARY KEY (contest_id, generation_id, sequence),
+    FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation,
+    CHECK ((submission_id IS NULL) = (contest_time_ms IS NULL)),
+    CHECK (payload ? 'type' AND payload->>'type' = CASE WHEN submission_id IS NULL THEN 'contest.v1' ELSE 'run.v1' END)
+);
+
+CREATE INDEX submission_history ON public.generation_event (contest_id, generation_id, submission_id, sequence DESC);
+
+-- The latest row per resource is its durable current state. Replays and reads
+-- use the same payload, without a second copy or a separately updated cache.
+CREATE VIEW public.generation_state AS
+    SELECT DISTINCT ON (contest_id, generation_id, submission_id) *
+    FROM public.generation_event
+    ORDER BY contest_id, generation_id, submission_id, sequence DESC;

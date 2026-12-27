@@ -1,5 +1,6 @@
 package org.icpclive.autoanalyst.api
 
+import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.sql.SQLException
@@ -37,7 +38,20 @@ fun main(args: Array<String>) {
     }
     log.atInfo().addKeyValue("contestId", config.common.contestId).log("database_ready")
     try {
-        database.use { serve(config, it) }
+        database.use {
+            val store = GenerationStore(database, config.common.contestId)
+            config.ingestion?.let { source ->
+                val generation = runBlocking { store.stage(source.replay()) }
+                log.atInfo().addKeyValue("contestId", config.common.contestId)
+                    .addKeyValue("generation", generation.id)
+                    .addKeyValue("throughSequence", generation.throughSequence)
+                    .log("generation_staged")
+            }
+            serve(config, database, store)
+        }
+    } catch (e: ConfigError) {
+        log.atError().addKeyValue("error", e.message).log("ingestion_invalid")
+        exitProcess(2)
     } catch (e: Exception) {
         log.atError().addKeyValue("cause", e.javaClass.simpleName).log("api_failed")
         exitProcess(1)

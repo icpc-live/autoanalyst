@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API currently supports configuration validation, PostgreSQL startup, health checks and a versioned contest status resource. Contest ingestion is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can stage a finite CLICS replay in PostgreSQL and stream it to workers. Standings, activation and live ingestion are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,9 +34,10 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest` and run the packaged server.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema has changed since M0.
 
 ```sh
+cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
 ./gradlew :api:installDist
 api/build/install/api/bin/api validate-config --config /path/to/contest
 api/build/install/api/bin/api serve --config /path/to/contest
@@ -44,11 +45,11 @@ api/build/install/api/bin/api serve --config /path/to/contest
 
 Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
 
-Both commands load native live-v3 configuration when `ingestion` is present. Opening the feed and applying the rules are planned for later M1 steps.
+Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. For now it accepts one local CLICS file without emulation, previous days or tuning. Keep the file unchanged during startup.
 
-- `settingsFile` selects a [CDS source](examples/config/cds/settings.json). The package includes CLICS (`clics`), Codeforces (`cf`) and PCMS (`pcms`). Replace the example URL with the contest API base URL. For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings.
+- `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. Offline configuration validation also supports HTTP CLICS, Codeforces (`cf`) and PCMS (`pcms`) settings.
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
-- `tuningFiles` lists zero or more [native rule arrays](examples/config/cds/advanced.json). Both file order and rule order are preserved.
+- `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Keep it empty for replay until M1.3.
 
 Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 
@@ -75,7 +76,24 @@ curl http://127.0.0.1:8100/api/v1/contests/practice/status
 {"contestId":"practice","databaseAvailable":true}
 ```
 
-The status response stays readable during a database outage and reports `databaseAvailable: false`. A different contest ID returns HTTP 404 with code `contest_not_found`. The external listener exposes neither the status resource nor these documentation routes.
+The status response stays readable during a database outage and reports `databaseAvailable: false`. A different contest ID returns HTTP 404 with code `contest_not_found`. Status, documentation and worker routes are internal only.
+
+### Replay a staged generation
+
+At startup, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. This step never activates standings or publishes commentary.
+
+`GET /generations` lists the newest generation first. Use the `id` of the `staged` entry in both following requests. This example assumes a fresh database.
+
+```sh
+base=http://127.0.0.1:8100/api/v1/contests/practice
+curl "$base/generations"
+curl "$base/generations/1"
+curl -N "$base/generations/1/event-feed?after=2"
+```
+
+The `application/x-ndjson` feed starts at sequence 1 by default. `after` skips positions through the last applied sequence. [Update frames](api/src/test/resources/contracts/v1/worker-run.json) carry a complete resource replacement. The [final marker](api/src/test/resources/contracts/v1/sync-complete.json) repeats the generation's `throughSequence` and closes this finite stream. An end-of-file before the marker is a failed replay. A cursor at the boundary returns the marker alone. Invalid or future cursors return HTTP 400, unknown generations 404 and aborted feeds 410.
+
+The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Until thaw reconciliation lands, runs submitted at or after freeze stay pending, including after synthetic finalization at end of input.
 
 Kotlin consumers depend on `:api-client` and reuse one `AutoAnalystClient` per server. Call the suspending method from a coroutine and close the client on shutdown.
 
@@ -85,11 +103,13 @@ import org.icpclive.autoanalyst.client.AutoAnalystClient
 suspend fun main() {
     AutoAnalystClient("http://127.0.0.1:8100").use { client ->
         println(client.contestStatus("practice"))
+        val candidate = client.generations("practice").firstOrNull() ?: return
+        client.eventFeed("practice", candidate.id).collect { frame -> println(frame) }
     }
 }
 ```
 
-Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [route descriptions](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
 
 ## Reference contest
 

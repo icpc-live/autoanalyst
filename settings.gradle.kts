@@ -6,6 +6,8 @@ providers.gradleProperty("liveV3Path").orNull?.let { checkout ->
         dependencySubstitution {
             val group = "com.github.icpc.live-v3:org.icpclive.cds"
             substitute(module("$group.core")).using(project(":cds:core"))
+            substitute(module("$group.clics-api")).using(project(":clics-api"))
+            substitute(module("$group.ktor")).using(project(":cds:ktor"))
             for (plugin in listOf("clics", "codeforces", "pcms")) {
                 substitute(module("$group.$plugin")).using(project(":cds:plugins:$plugin"))
             }

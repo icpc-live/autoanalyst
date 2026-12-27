@@ -17,7 +17,7 @@ import io.ktor.server.routing.routing
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun serve(config: Configuration, database: Database) {
+internal fun serve(config: Configuration, database: Database, store: GenerationStore) {
     val ready = AtomicBoolean(false)
     val stopped = CountDownLatch(2)
 
@@ -53,7 +53,7 @@ internal fun serve(config: Configuration, database: Database) {
     start("internal", config.api.internal) {
         install(ContentNegotiation) { json() }
         routing {
-            contestApi(config.common.contestId, database)
+            contestApi(config.common.contestId, database, store)
             get("/health/live") {
                 call.respondText("live", ContentType.Text.Plain)
             }

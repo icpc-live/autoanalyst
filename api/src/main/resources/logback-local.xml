@@ -4,6 +4,8 @@
             <pattern>%date{HH:mm:ss.SSS} %-5level %logger %msg %kvp%n</pattern>
         </encoder>
     </appender>
+    <!-- The native loader can log rejected event bodies, including private input. -->
+    <logger name="org.icpclive.cds" level="OFF"/>
     <logger name="autoanalyst" level="INFO"/>
     <root level="WARN">
         <appender-ref ref="console"/>

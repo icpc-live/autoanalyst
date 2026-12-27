@@ -5,17 +5,31 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.appendPathSegments
+import io.ktor.http.contentType
 import io.ktor.http.takeFrom
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.utils.io.readLine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import java.io.IOException
 
 class ApiException(val status: Int, val error: ApiError?) : Exception("AutoAnalyst HTTP $status")
@@ -42,17 +56,57 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
         }
     }
 
-    suspend fun contestStatus(contestId: String): ContestStatus {
-        val response = http.get {
-            url {
-                takeFrom(base)
-                appendPathSegments("api", "v1", "contests", contestId, "status", encodeSlash = true)
-            }
+    private fun HttpRequestBuilder.contestPath(contestId: String, vararg path: String) {
+        url {
+            takeFrom(base)
+            appendPathSegments("api", "v1", "contests", contestId, *path, encodeSlash = true)
         }
-        return when (response.status) {
-            HttpStatusCode.OK -> response.body()
-            HttpStatusCode.NotFound -> throw ApiException(404, response.body<ApiError>())
-            else -> throw ApiException(response.status.value, null)
+    }
+
+    private suspend fun HttpResponse.checked(): HttpResponse = when (status) {
+        HttpStatusCode.OK -> this
+        HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.Gone -> throw ApiException(status.value, body<ApiError>())
+        else -> throw ApiException(status.value, null)
+    }
+
+    suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
+
+    suspend fun generations(contestId: String): List<Generation> = http.get { contestPath(contestId, "generations") }.checked().body()
+
+    suspend fun generation(contestId: String, id: Long): Generation = http.get { contestPath(contestId, "generations", id.toString()) }.checked().body()
+
+    // A collector owns its applied cursor. Never reconnect on its behalf after delivering a frame.
+    fun eventFeed(contestId: String, id: Long, after: Long = 0): Flow<WorkerFrame> = flow {
+        http.prepareGet {
+            contestPath(contestId, "generations", id.toString(), "event-feed")
+            parameter("after", after)
+            timeout {
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = 30_000
+            }
+        }.execute { response ->
+            val channel = response.checked().bodyAsChannel()
+            check(response.contentType()?.match(ContentType("application", "x-ndjson")) == true)
+            var cursor = after
+            var complete = false
+            while (true) {
+                val line = channel.readLine() ?: break
+                check(!complete) { "Unexpected frame after finite synchronization boundary" }
+                val frame = Json.decodeFromString<WorkerFrame>(line)
+                when (frame) {
+                    is WorkerFrame.Update -> {
+                        check(frame.sequence == cursor + 1) { "Worker feed sequence gap" }
+                        cursor = frame.sequence
+                    }
+
+                    is WorkerFrame.SyncComplete -> {
+                        check(frame.throughSequence == cursor) { "Worker feed boundary mismatch" }
+                        complete = true
+                    }
+                }
+                emit(frame)
+            }
+            check(complete) { "Worker feed ended before synchronization" }
         }
     }
 

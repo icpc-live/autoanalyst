@@ -28,6 +28,25 @@ private fun fixture(name: String): JsonElement {
 
 private fun JsonElement.at(vararg keys: String) = keys.fold(this) { node, key -> node.jsonObject.getValue(key) }
 
+internal fun verifyReplayContract(baseUrl: String) {
+    val base = "$baseUrl/api/v1/contests/practice/generations"
+    HttpClient.newHttpClient().use { http ->
+        fun read(path: String): String {
+            val request = HttpRequest.newBuilder(URI.create("$base$path")).timeout(Duration.ofSeconds(5)).build()
+            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+            assertEquals(200, response.statusCode())
+            return response.body()
+        }
+        assertEquals(fixture("generation"), Json.parseToJsonElement(read("/1")))
+        val stream = read("/1/event-feed")
+        assertTrue(stream.endsWith("\n"))
+        val frames = stream.trimEnd().lines().map(Json::parseToJsonElement)
+        assertEquals(6, frames.size)
+        assertEquals(fixture("worker-run"), frames[2])
+        assertEquals(fixture("sync-complete"), frames.last())
+    }
+}
+
 internal fun verifyContract(baseUrl: String) {
     val healthy = fixture("status")
     val unknown = fixture("unknown-contest")
@@ -45,6 +64,13 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
+        val generations = "/api/v1/contests/{contestId}/generations"
+        assertEquals("listGenerations", spec.at("paths", generations, "get", "operationId").jsonPrimitive.content)
+        assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
+        val feed = spec.at("paths", "$generations/{generationId}/event-feed", "get")
+        assertEquals("replayGeneration", feed.at("operationId").jsonPrimitive.content)
+        assertEquals("string", feed.at("responses", "200", "content", "application/x-ndjson", "schema", "type").jsonPrimitive.content)
+        assertTrue(get("contests/practice/generations").jsonArray.isEmpty())
         assertTrue(spec.at("openapi").jsonPrimitive.content.startsWith("3.1."))
         val operation = spec.at("paths", "/api/v1/contests/{contestId}/status", "get")
         val parameter = operation.at("parameters").jsonArray.single()

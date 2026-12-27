@@ -1,0 +1,101 @@
+package org.icpclive.autoanalyst.api
+
+import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.ContestUpdate
+import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.Run
+import org.icpclive.autoanalyst.model.v1.WorkerFrame
+import org.jdbi.v3.core.Handle
+import java.sql.ResultSet
+
+private const val PAGE_SIZE = 128
+
+private fun ResultSet.generation() = Generation(
+    getLong("id"),
+    GenerationState.valueOf(getString("state").uppercase()),
+    getLong("through_sequence"),
+)
+
+internal class GenerationStore(private val database: Database, private val contestId: String) {
+    suspend fun generations(): List<Generation> = database.transaction { handle ->
+        handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest ORDER BY id DESC")
+            .bind("contest", contestId)
+            .map { row, _ -> row.generation() }.list()
+    }
+
+    suspend fun generation(id: Long): Generation? = database.transaction { handle ->
+        handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND id = :id")
+            .bind("contest", contestId).bind("id", id)
+            .map { row, _ -> row.generation() }.findOne().orElse(null)
+    }
+
+    // There is exactly one writer transaction per finite reconstruction. Readers
+    // see the old candidate or the new complete prefix, never a partial import.
+    suspend fun stage(observations: List<Observation>): Generation = database.transaction { handle ->
+        val events = normalize(observations)
+        handle.execute("INSERT INTO contest(id) VALUES (?) ON CONFLICT DO NOTHING", contestId)
+        handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR UPDATE")
+            .bind("contest", contestId).mapTo(String::class.java).one()
+
+        val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state = 'staged'")
+            .bind("contest", contestId)
+            .map { row, _ -> row.generation() }.findOne().orElse(null)
+        if (previous != null) {
+            if (matches(handle, previous, events)) return@transaction previous
+            handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.id)
+        }
+        val generation = handle.createQuery(
+            "INSERT INTO generation(contest_id, state, through_sequence) VALUES (:contest, 'staged', :size) RETURNING *",
+        ).bind("contest", contestId).bind("size", events.size).map { row, _ -> row.generation() }.one()
+
+        for (chunk in events.asSequence().withIndex().chunked(PAGE_SIZE)) {
+            val batch = handle.prepareBatch(
+                """
+                INSERT INTO generation_event
+                    (contest_id, generation_id, sequence, submission_id, contest_time_ms, recorded_at, payload)
+                VALUES (:contest, :generation, :sequence, :submission, :time, :observed, CAST(:payload AS jsonb))
+                """.trimIndent(),
+            )
+            for ((index, event) in chunk) {
+                val run = event.data as? Run
+                batch.bind("contest", contestId).bind("generation", generation.id).bind("sequence", index + 1)
+                    .bind("submission", run?.id).bind("time", run?.contestTimeMs)
+                    .bind("observed", event.recordedAt).bind("payload", Json.encodeToString(event.data)).add()
+            }
+            batch.execute()
+        }
+        generation
+    }
+
+    private fun matches(handle: Handle, generation: Generation, events: List<Observation>): Boolean {
+        if (generation.throughSequence != events.size.toLong()) return false
+        var cursor = 0L
+        while (cursor < generation.throughSequence) {
+            for (frame in page(handle, generation, cursor)) {
+                if (frame.data != events[cursor.toInt()].data) return false
+                cursor = frame.sequence
+            }
+        }
+        return true
+    }
+
+    suspend fun page(generation: Generation, after: Long): List<WorkerFrame.Update> = database.transaction { page(it, generation, after) }
+
+    private fun page(handle: Handle, generation: Generation, after: Long): List<WorkerFrame.Update> {
+        val frames = handle.createQuery(
+            """
+            SELECT sequence, payload FROM generation_event
+            WHERE contest_id = :contest AND generation_id = :generation AND sequence > :after AND sequence <= :end
+            ORDER BY sequence LIMIT :limit
+            """.trimIndent(),
+        ).bind("contest", contestId).bind("generation", generation.id)
+            .bind("after", after).bind("end", generation.throughSequence).bind("limit", PAGE_SIZE)
+            .map { row, _ ->
+                WorkerFrame.Update(row.getLong("sequence"), Json.decodeFromString<ContestUpdate>(row.getString("payload")))
+            }.list()
+        check(frames.size.toLong() == minOf(generation.throughSequence - after, PAGE_SIZE.toLong()))
+        frames.forEachIndexed { index, frame -> check(frame.sequence == after + index + 1) }
+        return frames
+    }
+}

@@ -1,8 +1,13 @@
 package org.icpclive.autoanalyst.api
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetSocketAddress
@@ -16,6 +21,7 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -175,6 +181,78 @@ class ApiProcessTest {
                 assertContains(logs, "api.yaml")
                 assertContains(logs, "internal.port")
             }
+        }
+    }
+
+    @Test
+    fun stagedReplaySurvivesRestartAndKeepsCursorsPrivate() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        val source = referenceSource(directory)
+        val observations = runBlocking { normalize(source.replay()) }
+        val through = observations.size.toLong()
+        val updates = observations.mapIndexed { index, event -> WorkerFrame.Update(index + 1L, event.data) }
+        val expected = updates + WorkerFrame.SyncComplete(through)
+        api.appendText("\ningestion: {settingsFile: settings.json}")
+        var stored: Generation? = null
+        repeat(2) {
+            runApi("serve") { process ->
+                awaitStartup(process)
+                assertContains(logs, "generation_staged")
+                verifyReplayContract("http://127.0.0.1:$internal")
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        val generation = client.generations("practice").single()
+                        if (stored == null) stored = generation
+                        assertEquals(stored, generation)
+                        val id = generation.id
+                        assertEquals(Generation(id, GenerationState.STAGED, through), client.generation("practice", id))
+                        assertEquals(expected, client.eventFeed("practice", id).toList())
+                        assertEquals(expected.drop(2), client.eventFeed("practice", id, 2).toList())
+                        assertEquals(listOf(expected.last()), client.eventFeed("practice", id, through).toList())
+                        for (cursor in listOf(-1L, through + 1)) {
+                            val failure = assertFailsWith<ApiException> { client.eventFeed("practice", id, cursor).toList() }
+                            assertEquals(400, failure.status)
+                            assertEquals("invalid_cursor", failure.error?.code)
+                        }
+                        assertEquals(404, assertFailsWith<ApiException> { client.generation("missing", id) }.status)
+                        assertEquals(404, assertFailsWith<ApiException> { client.eventFeed("practice", id + 1).toList() }.status)
+                        val base = "/api/v1/contests/practice/generations"
+                        for (path in listOf(base, "$base/$id", "$base/$id/event-feed")) {
+                            assertEquals(404, status(external, path))
+                        }
+                        for (cursor in listOf("abc", "0&after=1", "9223372036854775808")) {
+                            assertEquals(400, status(internal, "$base/$id/event-feed?after=$cursor"))
+                        }
+                        assertEquals(404, status(internal, "/api/v1/contests/practice/submissions"))
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+        val file = directory.resolve("contest.ndjson")
+        file.writeText(file.readText().replace("Practice Contest", "Updated contest"))
+        runApi("serve") { process ->
+            awaitStartup(process)
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    val generations = client.generations("practice")
+                    assertEquals(listOf(GenerationState.STAGED, GenerationState.ABORTED), generations.map { it.state })
+                    val old = requireNotNull(stored).id
+                    assertEquals(GenerationState.ABORTED, client.generation("practice", old).state)
+                    assertEquals(410, assertFailsWith<ApiException> { client.eventFeed("practice", old).toList() }.status)
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        file.appendText("\n{SENSITIVE_VALUE}\n")
+        runApi("serve") { process ->
+            assertTrue(process.waitFor(15, TimeUnit.SECONDS))
+            assertEquals(1, process.exitValue(), logs)
+            assertContains(logs, "invalid_clics_event")
+            assertFalse("generation_staged" in logs)
         }
     }
 

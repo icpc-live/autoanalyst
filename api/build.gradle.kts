@@ -12,7 +12,9 @@ val swaggerAssets = configurations.create("swaggerAssets") { isTransitive = fals
 dependencies {
     implementation(project(":api-model"))
     implementation(project(":live-v3-adapter"))
-    runtimeOnly(libs.live.clics)
+    implementation(libs.live.clics)
+    implementation(libs.live.events)
+    implementation(libs.live.ktor)
     runtimeOnly(libs.live.codeforces)
     runtimeOnly(libs.live.pcms)
     implementation(libs.ktor.server.netty)
@@ -59,6 +61,7 @@ tasks.named<JavaExec>("run") {
 
 tasks.processTestResources {
     from(rootProject.file("tests/e2e/contest.ndjson"))
+    from(rootProject.file("examples/config/cds/settings.json"))
 }
 
 tasks.test {

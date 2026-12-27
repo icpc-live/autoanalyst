@@ -166,6 +166,10 @@ Compare subsequent full loads with existing state and emit changes within the sa
 
 The durable input is the sequence of visibility-safe normalized updates observed through live-v3. Each submission carries its effective pending or judged result. Preserve observed changes such as AC followed by WA. Do not store individual CLICS judgement objects or expose a separate judgement collection. A transition coalesced before delivery may be unknowable. A worker cannot treat missing historical context as a negative evaluation.
 
+For [finite replay](../README.md#replay-a-staged-generation), read one unchanging local CLICS file. Check the events with the pinned version-specific decoder first because the native loader can skip malformed input. Ignore the loader's initial placeholder metadata. Give the local flow 120 seconds to finish so a retry loop cannot block startup indefinitely. A successful collection supplies a complete candidate in memory before any event is written. These limits and the finite end-of-input rule apply only to local replay.
+
+Serialize imports on the contest row. Allocate contiguous positions from one in observed order, suppressing unchanged replacements of each resource. Commit the [generation, boundary and log](../api/src/main/resources/schema.sql) together. The `generation_state` view selects the latest metadata and latest replacement per submission. The same indexed log preserves observed history. Comparing the ordered payloads excludes local recording timestamps, so identical replay preserves the staged generation across restarts. A different replay aborts the previous candidate atomically with its replacement.
+
 ### Tuning and freeze
 
 The API applies the ordered contest-wide tuning rules before distributing contest state. Preserve the original, visibility-safe contest metadata alongside the effective representation. Each generation records one immutable tuning configuration and its hash. **Every tuning change creates a new generation**, even for a display-only change. Compare configuration on startup. Analytical rule settings, analyzer heuristics and manual mappings have their own lifecycles.
@@ -249,12 +253,14 @@ AutoAnalyst configures a static set of required worker IDs, for example `main`. 
 The API broadcasts the same contest log to independent consumers. Each generation has its own NDJSON stream and a fresh Katalyzer pipeline. A connection never switches to another generation. Illustrative frames for `GET /generations/18/event-feed?after=8540` follow. Update payloads are abbreviated.
 
 ```jsonl
-{"type":"update","sequence":8541,"data":{"type":"run","id":"102","result":"pending"}}
-{"type":"update","sequence":8542,"data":{"type":"run","id":"102","result":"AC"}}
+{"type":"update","sequence":8541,"data":{"type":"run.v1","id":"102","result":{"type":"pending"}}}
+{"type":"update","sequence":8542,"data":{"type":"run.v1","id":"102","result":{"type":"icpc","verdict":{"shortName":"AC"}}}}
 {"type":"sync-complete","throughSequence":8542}
 ```
 
 The marker means the producer has reached the specified boundary. It does not mean the worker has processed or committed it. A consumer can discover an aborted generation and stop the corresponding pipeline. Live processing applies computed data and standings calculations after decoding the already tuned updates.
+
+In M1.2, [generation discovery](../api/src/test/resources/contracts/v1/generation.json) and the [worker stream](../api/src/test/resources/contracts/v1/worker-run.json) use integer IDs and sequence numbers capped at `2^53 − 1` in PostgreSQL for exact JSON decoding. The marker consumes no sequence. A finite feed ends immediately after the marker. Reconnecting at the boundary repeats it. Workers must treat gaps and premature EOF as failures. The API returns HTTP 410 for a replaced candidate. Discovery and replay remain private to the internal listener.
 
 On restart, **replay from the beginning** to restore in-memory state. For unchanged rules suppress already committed writes through the checkpoint. Reuse compatible expensive outcomes where possible. Then process the remaining events normally. A checkpoint alone cannot initialize a stateful rule. The protocol allows a versioned contest snapshot with its exact generation and sequence followed by incremental events. Such a snapshot is sufficient only when the consumer can reconstruct all required state from it.
 

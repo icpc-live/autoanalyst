@@ -2,7 +2,9 @@
   "type": "clics",
   "feeds": [
     {
-      "source": "https://example.invalid/api",
+      "source": "contest.ndjson",
+      "eventFeedPath": "",
+      "eventFeedName": "",
       "contestId": "practice",
       "feedVersion": "2023_06"
     }

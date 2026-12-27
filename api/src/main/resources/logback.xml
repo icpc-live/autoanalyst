@@ -9,6 +9,8 @@
             <withArguments>false</withArguments>
         </encoder>
     </appender>
+    <!-- The native loader can log rejected event bodies, including private input. -->
+    <logger name="org.icpclive.cds" level="OFF"/>
     <logger name="autoanalyst" level="INFO"/>
     <root level="WARN">
         <appender-ref ref="console"/>

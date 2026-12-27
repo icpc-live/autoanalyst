@@ -20,11 +20,12 @@ import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 
-private val unknownContest = ApiError("contest_not_found", "Contest not found")
+internal val unknownContest = ApiError("contest_not_found", "Contest not found")
 
 @OptIn(ExperimentalKtorApi::class)
-internal fun Route.contestApi(contestId: String, database: Database) {
+internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore) {
     val endpoints = route("/api/v1/contests/{contestId}") {
+        generationRoutes(contestId, store)
         get("/status") {
             if (call.pathParameters["contestId"] != contestId) {
                 call.respond(HttpStatusCode.NotFound, unknownContest)
