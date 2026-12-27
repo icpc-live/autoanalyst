@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to workers. Standings and activation are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. Standings and activation are still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -22,7 +22,7 @@ Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository
 ./gradlew build
 ```
 
-The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged API tests. Both run during `check` and `build`. Run `./gradlew lint` to check Kotlin compilation and style or `./gradlew format` to apply ktlint fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
+The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged process tests. Both run during `check` and `build`. Run `./gradlew lint` to check Kotlin compilation and style or `./gradlew format` to apply ktlint fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
 
 Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. Tests need no Docker, local database installation or contest credentials.
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M1.3.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.1.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -135,7 +135,24 @@ suspend fun main() {
 }
 ```
 
-Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+
+## Run Katalyzer
+
+Start the API as above. In a second terminal, use a directory containing just [common.yaml](examples/config/common.yaml) and [workers/main.yaml](examples/config/workers/main.yaml). Set `apiUrl` to the internal listener. The worker ID selects the file. The API can list `main` in `requiredWorkers` without having access to any worker files.
+
+```sh
+./gradlew :katalyzer:installDist
+worker=katalyzer/build/install/katalyzer/bin/katalyzer
+"$worker" validate-config --config /path/to/contest --worker main
+"$worker" serve --config /path/to/contest --worker main
+```
+
+Check `curl http://127.0.0.1:8100/api/v1/contests/practice/workers`. With the reference contest, `main` should own the scoreboard and reach `receivedThrough: 5`. The worker logs `replay_complete` with three submissions. M2.1 tracks received updates only. Scoreboard computation, durable checkpoints and activation come later.
+
+To try a second worker, create `workers/extra.yaml` with `scoreboard: false` and run the same command with `--worker extra`. Each worker replays the whole generation. A worker can also declare rule ownership, for example `rules: [{type: sample, version: v1}]`. These declarations reserve rule IDs only while rule execution is under development.
+
+Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
 
 ## Reference contest
 

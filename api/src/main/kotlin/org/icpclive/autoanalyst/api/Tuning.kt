@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import org.icpclive.autoanalyst.adapter.toModel
+import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.Result

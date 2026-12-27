@@ -1,14 +1,14 @@
 package org.icpclive.autoanalyst.api
 
+import org.icpclive.autoanalyst.config.CommonConfig
+import org.icpclive.autoanalyst.config.ConfigError
+import org.icpclive.autoanalyst.config.loadCommon
+import org.icpclive.autoanalyst.config.readYaml
+import org.icpclive.autoanalyst.model.v1.validWorkerId
 import java.io.IOException
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.DateTimeException
 import java.time.Duration
-import java.time.ZoneId
-
-internal data class CommonConfig(val contestId: String, val apiUrl: String, val timeZone: String)
 
 internal data class Listener(val port: Int, val host: String = "127.0.0.1")
 
@@ -32,6 +32,7 @@ internal data class ApiConfig(
     val external: Listener = Listener(8099),
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
     val database: DatabaseConfig,
+    val requiredWorkers: List<String> = emptyList(),
     val ingestion: IngestionConfig? = null,
     val synchronization: SynchronizationConfig = SynchronizationConfig(),
 )
@@ -47,27 +48,14 @@ internal class Configuration(
     val ingestion: Ingestion?,
 )
 
-internal class ConfigError(message: String) : Exception(message)
-
 internal fun loadConfiguration(directory: Path): Configuration {
     val root = directory.toAbsolutePath().normalize()
-    val commonFile = root.resolve("common.yaml")
+    val common = loadCommon(root)
     val apiFile = root.resolve("api.yaml")
-    val common = readYaml<CommonConfig>(commonFile)
-    if (common.contestId.isBlank()) throw ConfigError("$commonFile: contestId must not be blank")
-    val uri = runCatching { URI(common.apiUrl) }.getOrNull()
-    if (uri?.host == null || uri.scheme !in setOf("http", "https") ||
-        uri.userInfo != null || uri.fragment != null || uri.query != null || uri.port !in -1..65535 || uri.port == 0
-    ) {
-        throw ConfigError("$commonFile: apiUrl must be an HTTP(S) base URL without credentials, query or fragment")
-    }
-    try {
-        ZoneId.of(common.timeZone)
-    } catch (_: DateTimeException) {
-        throw ConfigError("$commonFile: timeZone must be a valid zone ID")
-    }
-
     val api = readYaml<ApiConfig>(apiFile)
+    if (api.requiredWorkers.distinct().size != api.requiredWorkers.size || api.requiredWorkers.any { !validWorkerId(it) }) {
+        throw ConfigError("$apiFile: requiredWorkers must contain distinct valid worker IDs")
+    }
     with(api.synchronization) {
         for ((name, duration) in mapOf(
             "initialDataTimeout" to initialDataTimeout,

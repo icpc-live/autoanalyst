@@ -59,7 +59,7 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
     start("internal", config.api.internal) {
         install(ContentNegotiation) { json(Json) }
         routing {
-            contestApi(config.common.contestId, database, store)
+            contestApi(config.common.contestId, database, store, config.api.requiredWorkers)
             get("/health/live") {
                 call.respondText("live", ContentType.Text.Plain)
             }

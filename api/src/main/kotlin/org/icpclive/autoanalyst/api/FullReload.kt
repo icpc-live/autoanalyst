@@ -5,6 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.icpclive.autoanalyst.adapter.toModel
+import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.cds.ContestParseResult
 import org.icpclive.cds.FullReloadContestDataSource

@@ -12,6 +12,9 @@ import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.WorkerDirectory
+import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -64,6 +67,25 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
+        val malformed = HttpRequest.newBuilder(URI.create("$baseUrl/api/v1/contests/practice/workers"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("""{"unexpected":"private-input"}"""))
+            .build()
+        val rejected = http.send(malformed, HttpResponse.BodyHandlers.ofString())
+        assertEquals(400, rejected.statusCode())
+        assertTrue("private-input" !in rejected.body())
+        val workers = "/api/v1/contests/{contestId}/workers"
+        assertEquals("listWorkers", spec.at("paths", workers, "get", "operationId").jsonPrimitive.content)
+        for ((path, type) in mapOf(
+            workers to "WorkerRegistration",
+            "$workers/{workerId}/heartbeat" to "WorkerHeartbeat",
+            "$workers/{workerId}/release" to "WorkerRelease",
+        )) {
+            val post = spec.at("paths", path, "post")
+            val schema = post.at("requestBody", "content", "application/json", "schema")
+            assertEquals("#/components/schemas/$type", schema.at("\$ref").jsonPrimitive.content)
+            assertTrue("409" in post.at("responses").jsonObject)
+        }
         val generations = "/api/v1/contests/{contestId}/generations"
         assertEquals("listGenerations", spec.at("paths", generations, "get", "operationId").jsonPrimitive.content)
         assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
@@ -93,6 +115,21 @@ internal fun verifyContract(baseUrl: String) {
 
     AutoAnalystClient(baseUrl).use { client ->
         runBlocking {
+            val request = Json.decodeFromJsonElement<WorkerRegistration>(fixture("worker-registration"))
+            assertEquals(fixture("worker-registration"), Json.encodeToJsonElement(request))
+            assertEquals(404, assertFailsWith<ApiException> { client.register("missing", request) }.status)
+            val invalid = request.copy(rules = request.rules + request.rules)
+            assertEquals(400, assertFailsWith<ApiException> { client.register("practice", invalid) }.status)
+            val session = client.register("practice", request)
+            val directory = client.workers("practice")
+            assertEquals(listOf(session), directory.sessions)
+            val example = Json.decodeFromJsonElement<WorkerDirectory>(fixture("workers")).sessions.single()
+            val stable = session.copy(sessionId = example.sessionId, lastHeartbeatAt = example.lastHeartbeatAt)
+            assertEquals(fixture("workers"), Json.encodeToJsonElement(directory.copy(sessions = listOf(stable))))
+            val unavailable = WorkerHeartbeat(session.sessionId, 1, 0)
+            assertEquals(410, assertFailsWith<ApiException> { client.heartbeat("practice", "main", unavailable) }.status)
+            client.release("practice", "main", session.sessionId)
+            assertEquals(409, assertFailsWith<ApiException> { client.register("practice", request) }.status)
             val status = client.contestStatus("practice")
             assertEquals(Json.decodeFromJsonElement<ContestStatus>(healthy), status)
             assertEquals(healthy, Json.encodeToJsonElement(status))

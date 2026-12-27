@@ -11,7 +11,9 @@ import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
@@ -29,8 +31,15 @@ import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
+import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerRegistration
+import org.icpclive.autoanalyst.model.v1.WorkerRelease
+import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.io.IOException
+
+class IncompleteFeed : IllegalStateException("Worker feed ended before synchronization")
 
 class ApiException(val status: Int, val error: ApiError?) : Exception("AutoAnalyst HTTP $status")
 
@@ -65,11 +74,31 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
 
     private suspend fun HttpResponse.checked(): HttpResponse = when (status) {
         HttpStatusCode.OK -> this
-        HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.Gone -> throw ApiException(status.value, body<ApiError>())
+        HttpStatusCode.Conflict, HttpStatusCode.BadRequest, HttpStatusCode.NotFound, HttpStatusCode.Gone -> throw ApiException(status.value, body<ApiError>())
         else -> throw ApiException(status.value, null)
     }
 
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
+
+    suspend fun workers(contestId: String): WorkerDirectory = http.get { contestPath(contestId, "workers") }.checked().body()
+
+    suspend fun register(contestId: String, registration: WorkerRegistration): WorkerSession = http.post {
+        contestPath(contestId, "workers")
+        contentType(ContentType.Application.Json)
+        setBody(registration)
+    }.checked().body()
+
+    suspend fun heartbeat(contestId: String, workerId: String, heartbeat: WorkerHeartbeat): WorkerSession = http.post {
+        contestPath(contestId, "workers", workerId, "heartbeat")
+        contentType(ContentType.Application.Json)
+        setBody(heartbeat)
+    }.checked().body()
+
+    suspend fun release(contestId: String, workerId: String, sessionId: String): WorkerSession = http.post {
+        contestPath(contestId, "workers", workerId, "release")
+        contentType(ContentType.Application.Json)
+        setBody(WorkerRelease(sessionId))
+    }.checked().body()
 
     suspend fun generations(contestId: String): List<Generation> = http.get { contestPath(contestId, "generations") }.checked().body()
 
@@ -106,7 +135,7 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
                 }
                 emit(frame)
             }
-            check(complete) { "Worker feed ended before synchronization" }
+            if (!complete) throw IncompleteFeed()
         }
     }
 

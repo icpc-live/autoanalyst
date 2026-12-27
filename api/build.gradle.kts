@@ -23,9 +23,7 @@ dependencies {
     implementation(libs.ktor.server.routing.openapi)
     implementation(libs.ktor.serialization.json)
     swaggerAssets(libs.swagger.ui)
-    implementation(libs.hoplite.core)
-    implementation(libs.hoplite.yaml)
-    implementation(libs.snakeyaml)
+    implementation(project(":config"))
     implementation(libs.jdbi.core)
     implementation(libs.hikari)
     implementation(libs.postgresql)
@@ -77,7 +75,10 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("integration") }
-    dependsOn(tasks.installDist)
+    dependsOn(tasks.installDist, ":katalyzer:installDist")
+    val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
+    inputs.dir(workerHome)
+    systemProperty("katalyzer.home", workerHome)
     systemProperty("api.home", tasks.installDist.get().destinationDir)
     shouldRunAfter(tasks.test)
 }

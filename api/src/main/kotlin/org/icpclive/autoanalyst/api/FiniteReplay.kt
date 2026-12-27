@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.adapter.toModel
+import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.cds.CommentaryMessagesUpdate

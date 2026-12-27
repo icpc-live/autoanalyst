@@ -94,6 +94,7 @@ Use a single Gradle multi-project build. The three Kotlin/JVM applications run i
 | Module | Responsibility and dependencies |
 |---|---|
 | `api-model` | AutoAnalyst wire types and `kotlinx.serialization`. No Ktor, database or live-v3 dependencies. |
+| `config` | Strict YAML loading, shared contest settings and console logging for the JVM processes |
 | `api-client` | Handwritten typed Kotlin clients over Ktor Client with CIO, using `api-model` |
 | `live-v3-adapter` | Shared conversions between `api-model` and live-v3 CDS core, with explicit units, optional fields and scoring semantics |
 | `api` | Ktor listeners, ingestion plugins, native CLICS types, adapter, domain services and all persistence |
@@ -251,6 +252,21 @@ Commit the new active generation, corresponding visible state and feed changes a
 AutoAnalyst configures a static set of required worker IDs, for example `main`. Each Katalyzer process dynamically registers its stable worker ID, scoreboard responsibility, rule IDs, algorithm versions and effective configuration hashes. Status exposes the current session, owned rules, generation, latest heartbeat, committed checkpoint and lag. A worker's liveness alone is insufficient evidence of completed analysis.
 
 **Exclusive ownership** applies to each `(contestId, ruleId)`, including the authoritative scoreboard role. Overlapping live registrations conflict. A new version does not create a new ownership namespace. A process receives a session ID. On explicit transfer or replacement the API invalidates the previous session. Every result and checkpoint write verifies ownership, session, generation and input freshness. A disconnected process cannot revive its authority by sending a late write. Session checks coordinate writers and do not authenticate callers.
+
+### Registration and liveness in M2.1
+
+The [worker command](../README.md#run-katalyzer) takes the ID from `--worker <id>` and reads `workers/<id>.yaml`. Worker IDs, rule types and versions begin with an ASCII letter or digit and may contain letters, digits, underscores, dots and hyphens up to 128 characters. For ownership testing, each rule declaration supplies `type`, `version` and optional non-secret string settings. The worker hashes the UTF-8 JSON encoding of the key-sorted settings map with SHA-256. Only the hash travels with the assignment. Rule factories and their typed settings come with rule execution.
+
+| Internal request | Behavior |
+|---|---|
+| `GET /workers` | Return [configured required IDs and current sessions](../api/src/test/resources/contracts/v1/workers.json), including the latest heartbeat and observed position. |
+| `POST /workers` | Acquire all roles in one transaction. Retry the [same registration](../api/src/test/resources/contracts/v1/worker-registration.json) with the same per-launch `registrationId` to recover a lost reply. |
+| `POST /workers/{workerId}/heartbeat` | Supply `sessionId` and optionally `generationId` and `receivedThrough`. A heartbeat without a generation updates liveness only. A stale generation returns HTTP 410. |
+| `POST /workers/{workerId}/release` | Retire the supplied `sessionId`. Repeated releases of that session leave any successor untouched. |
+
+Running workers send a heartbeat about once a second. PostgreSQL preserves ownership across API restarts. A missed heartbeat alone never releases a role. On shutdown the worker attempts to release its session. To supersede a disconnected process or transfer its roles, include its exact `replaceSessionId` in the new registration. The API retires that entire session only if the new assignment succeeds. A competing owner, mismatched replacement, changed registration retry or heartbeat on a retired session returns HTTP 409. The worker exits on a conflict. Retired registration IDs stay retired.
+
+`receivedThrough` records the highest sequence applied to the in-memory replay for this session and generation. The API checks it against the generation head and ignores older positions. It grants no checkpoint or activation credit. During a transient interruption the same process retries from its in-memory cursor. A new process or generation always starts at zero.
 
 ### Input and replay
 

@@ -42,3 +42,23 @@ CREATE VIEW public.generation_state AS
     SELECT DISTINCT ON (contest_id, generation_id, submission_id) *
     FROM public.generation_event
     ORDER BY contest_id, generation_id, submission_id, sequence DESC;
+
+-- Retain retired registration IDs so a delayed registration retry cannot revive a writer.
+CREATE TABLE public.worker_session (
+    contest_id text NOT NULL REFERENCES public.contest,
+    session_id text NOT NULL,
+    worker_id text NOT NULL,
+    registration jsonb NOT NULL,
+    last_heartbeat_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    closed_at timestamptz,
+    generation_id bigint,
+    received_through bigint NOT NULL DEFAULT 0 CHECK (received_through >= 0),
+    PRIMARY KEY (contest_id, session_id),
+    FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation,
+    CHECK (generation_id IS NOT NULL OR received_through = 0)
+);
+
+CREATE UNIQUE INDEX worker_registration ON public.worker_session (contest_id, (registration->>'registrationId'));
+CREATE UNIQUE INDEX current_worker ON public.worker_session (contest_id, worker_id) WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX scoreboard_owner ON public.worker_session (contest_id)
+    WHERE closed_at IS NULL AND registration->>'scoreboard' = 'true';

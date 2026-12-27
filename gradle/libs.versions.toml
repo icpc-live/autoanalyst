@@ -21,6 +21,8 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 
 [libraries]
+coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version = "1.11.0" }
+slf4j = { module = "org.slf4j:slf4j-api", version = "2.0.20" }
 live-core = { module = "com.github.icpc.live-v3:org.icpclive.cds.core", version.ref = "live" }
 live-clics = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics", version.ref = "live" }
 live-events = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics-api", version.ref = "live" }

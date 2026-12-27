@@ -1,5 +1,6 @@
 package org.icpclive.autoanalyst.api
 
+import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.cds.ContestDataSource
 import org.icpclive.cds.settings.CDSSettings
 import org.icpclive.cds.tunning.OverrideGroups
@@ -68,6 +69,8 @@ class ConfigurationTest {
     @Test
     fun invalidApiSettingsIdentifyTheField() {
         for ((yaml, field) in listOf(
+            "requiredWorkers: [main, main]" to "requiredWorkers",
+            "requiredWorkers: ['../secret']" to "requiredWorkers",
             "external: {port: 8100}" to "external.port",
             "external: {port: 65536}" to "external.port",
             "internal: {port: 0}" to "internal.port",

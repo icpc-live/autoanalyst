@@ -1,6 +1,7 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.cds.settings.CDSSettings
 import org.icpclive.cds.settings.Credential
 import org.icpclive.cds.settings.fromFile

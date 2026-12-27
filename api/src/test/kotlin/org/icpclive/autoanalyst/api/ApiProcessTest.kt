@@ -12,6 +12,7 @@ import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
+import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetSocketAddress
@@ -20,6 +21,7 @@ import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.appendText
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -87,6 +89,7 @@ class ApiProcessTest {
             verifyContract("http://127.0.0.1:$internal")
             for (path in listOf(
                 "/api/v1/contests/practice/status",
+                "/api/v1/contests/practice/workers",
                 "/api/v1/openapi.json",
                 "/swagger",
                 "/swagger/swagger-ui.css",
@@ -185,6 +188,78 @@ class ApiProcessTest {
                 assertContains(logs, "api.yaml")
                 assertContains(logs, "internal.port")
             }
+        }
+    }
+
+    @Test
+    fun independentWorkersReplayAndFenceAReplacedProcess() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val root = directory.resolve("worker-only")
+        val files = root.resolve("workers").createDirectories()
+        root.resolve("common.yaml").writeText(directory.resolve("common.yaml").readText())
+        files.resolve("main.yaml").writeText("scoreboard: true")
+        files.resolve("extra.yaml").writeText("scoreboard: false\nrules: [{type: sample, version: v1}]")
+        val executable = Path.of(System.getProperty("katalyzer.home"), "bin", "katalyzer")
+        val workers = mutableListOf<Process>()
+        fun start(worker: String, logName: String, vararg options: String): Process {
+            val builder = ProcessBuilder(executable.toString(), "serve", "--config", root.toString(), "--worker", worker, *options)
+            builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
+            return builder.directory(root.toFile()).redirectErrorStream(true).redirectOutput(directory.resolve(logName).toFile())
+                .start().also { workers.add(it) }
+        }
+        runApi("serve") { process ->
+            awaitStartup(process)
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    val generation = client.generations("practice").single()
+                    suspend fun sessions() = client.workers("practice").sessions.associateBy { it.workerId }
+                    suspend fun caughtUp(exclude: String? = null) = sessions().let { map ->
+                        map["main"]?.sessionId != exclude &&
+                            map.keys == setOf("main", "extra") && map.values.all {
+                                it.generationId == generation.id && it.receivedThrough == generation.throughSequence
+                            }
+                    }
+                    try {
+                        assertEquals(listOf("main"), client.workers("practice").requiredWorkers)
+                        val first = start("main", "first")
+                        val extra = start("extra", "extra")
+                        awaitCondition { caughtUp() }
+                        val original = sessions()
+                        val old = original.getValue("main")
+                        assertTrue(old.scoreboard)
+                        assertEquals("sample", original.getValue("extra").rules.single().ruleId)
+                        val next = start("main", "next", "--replace-session", old.sessionId)
+                        awaitCondition { caughtUp(old.sessionId) }
+                        assertTrue(first.waitFor(6, TimeUnit.SECONDS))
+                        assertEquals(1, first.exitValue())
+                        assertContains(directory.resolve("first").readText(), "worker_conflict")
+                        val stale = assertFailsWith<ApiException> { client.heartbeat("practice", "main", WorkerHeartbeat(old.sessionId)) }
+                        assertEquals(409, stale.status)
+                        awaitCondition { sessions().getValue("extra").lastHeartbeatAt > original.getValue("extra").lastHeartbeatAt }
+                        val remaining = sessions().getValue("extra")
+                        assertEquals(original.getValue("extra").sessionId, remaining.sessionId)
+                        for (logName in listOf("first", "extra", "next")) {
+                            val text = directory.resolve(logName).readText()
+                            assertContains(text, "\"after\":0")
+                            assertContains(text, "replay_complete")
+                            assertContains(text, "\"submissions\":3")
+                        }
+                        next.destroy()
+                        extra.destroy()
+                        awaitCondition { sessions().isEmpty() }
+                    } catch (failure: Throwable) {
+                        val diagnostics = listOf("first", "extra", "next").map { runCatching { directory.resolve(it).readText() }.getOrNull() }
+                        throw AssertionError(diagnostics.joinToString("\n"), failure)
+                    } finally {
+                        workers.filter { it.isAlive }.forEach { it.destroyForcibly().waitFor() }
+                    }
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         }
     }
 

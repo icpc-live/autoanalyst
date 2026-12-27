@@ -1,4 +1,4 @@
-package org.icpclive.autoanalyst.api
+package org.icpclive.autoanalyst.config
 
 import com.sksamuel.hoplite.ConfigFailure
 import com.sksamuel.hoplite.ConfigLoaderBuilder
@@ -18,7 +18,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 @OptIn(ExperimentalHoplite::class)
-internal inline fun <reified T : Any> readYaml(file: Path): T {
+inline fun <reified T : Any> readYaml(file: Path): T {
     val text = try {
         Files.readString(file)
     } catch (_: IOException) {
@@ -49,6 +49,7 @@ internal inline fun <reified T : Any> readYaml(file: Path): T {
 }
 
 // Hoplite would silently keep the last occurrence of a duplicate YAML key.
+@PublishedApi
 internal fun checkKeys(file: Path, node: Node, prefix: String) {
     if (node.anchor != null) throw ConfigError("$file: YAML anchors are unsupported")
     when (node) {
@@ -66,6 +67,7 @@ internal fun checkKeys(file: Path, node: Node, prefix: String) {
 }
 
 // Keep field paths, never copy rejected values or Hoplite's rendered diagnostics.
+@PublishedApi
 internal fun ConfigFailure.safeMessage(path: String = ""): String = when (this) {
     is ConfigFailure.MultipleFailures -> failures.list.joinToString(", ") { it.safeMessage(path) }
     is ConfigFailure.DataClassFieldErrors -> errors.list.joinToString(", ") { it.safeMessage(path) }

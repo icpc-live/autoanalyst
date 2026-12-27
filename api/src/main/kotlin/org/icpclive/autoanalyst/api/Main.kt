@@ -1,6 +1,7 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.coroutines.runBlocking
+import org.icpclive.autoanalyst.config.ConfigError
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.sql.SQLException

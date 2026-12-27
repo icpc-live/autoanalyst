@@ -5,6 +5,7 @@ external:
   host: 127.0.0.1
   port: 8099
 shutdownGracePeriod: 30s
+requiredWorkers: [main]
 
 database:
   host: 127.0.0.1
