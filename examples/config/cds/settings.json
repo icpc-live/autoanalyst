@@ -1,0 +1,10 @@
+{
+  "type": "clics",
+  "feeds": [
+    {
+      "source": "https://example.invalid/api",
+      "contestId": "practice",
+      "feedVersion": "2023_06"
+    }
+  ]
+}

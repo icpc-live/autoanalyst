@@ -1,0 +1,8 @@
+[
+  {
+    "type": "overrideProblems",
+    "rules": {
+      "bridges": { "displayName": "A" }
+    }
+  }
+]

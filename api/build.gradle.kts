@@ -11,6 +11,10 @@ val swaggerAssets = configurations.create("swaggerAssets") { isTransitive = fals
 
 dependencies {
     implementation(project(":api-model"))
+    implementation(project(":live-v3-adapter"))
+    runtimeOnly(libs.live.clics)
+    runtimeOnly(libs.live.codeforces)
+    runtimeOnly(libs.live.pcms)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.server.routing.openapi)
@@ -51,6 +55,10 @@ tasks.processResources {
 tasks.named<JavaExec>("run") {
     workingDir(rootDir)
     systemProperty("logback.configurationFile", "logback-local.xml")
+}
+
+tasks.processTestResources {
+    from(rootProject.file("tests/e2e/contest.ndjson"))
 }
 
 tasks.test {

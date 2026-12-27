@@ -1,9 +1,11 @@
 package org.icpclive.autoanalyst.api
 
+import org.icpclive.cds.tunning.OverrideGroups
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
+import kotlin.io.path.createDirectory
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -96,6 +98,37 @@ class ConfigurationTest {
         rejected("common.yaml", "timeZone")
         common.toFile().delete()
         rejected("common.yaml", "cannot read")
+    }
+
+    @Test
+    fun loadsNativeSettingsRelativeToTheirFileAndPreservesRuleOrder() {
+        val cds = directory.resolve("cds").createDirectory()
+        cds.resolve("feed.ndjson").writeText("")
+        cds.resolve("settings.json").writeText(
+            """{"type":"clics","feeds":[{"source":"feed.ndjson","contestId":"007","eventFeedName":"","eventFeedPath":""}]}""",
+        )
+        api.writeText("$database\ningestion: {settingsFile: cds/settings.json}")
+        assertEquals(emptyList(), loadConfiguration(directory).ingestion!!.tuning)
+        fun rule(id: String) = """{"type":"overrideGroups","rules":{"$id":{}}}"""
+        cds.resolve("z.json").writeText("[${rule("first")},${rule("second")}]")
+        cds.resolve("a.json").writeText("[${rule("third")}]")
+        api.writeText("$database\ningestion: {settingsFile: cds/settings.json, tuningFiles: [cds/z.json, cds/a.json]}")
+        val rules = loadConfiguration(directory).ingestion!!.tuning
+        assertEquals(listOf("first", "second", "third"), rules.map { (it as OverrideGroups).rules.keys.single().value })
+        cds.resolve("a.json").writeText("""[{"type":"BAD_VALUE"}]""")
+        rejected("a.json", "ingestion.tuningFiles[1]")
+    }
+
+    @Test
+    fun rejectsBadNativeFilesWithoutLeakingValues() {
+        api.writeText("$database\ningestion: {settingsFile: settings.json, credentialsFile: secrets.json}")
+        val secrets = directory.resolve("secrets.json")
+        secrets.writeText("BAD_VALUE")
+        rejected("secrets.json", "ingestion.credentialsFile")
+        secrets.writeText("{}")
+        rejected("settings.json", "ingestion.settingsFile")
+        directory.resolve("settings.json").writeText("""{"type":"BAD_VALUE"}""")
+        rejected("settings.json", "ingestion.settingsFile")
     }
 
     private fun rejected(file: String, field: String) {

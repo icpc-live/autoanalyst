@@ -1,5 +1,6 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
+live = "4db3b0c158"
 junit = "6.1.3"
 ktor = "3.6.3"
 hoplite = "3.0.11"
@@ -20,6 +21,10 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 
 [libraries]
+live-core = { module = "com.github.icpc.live-v3:org.icpclive.cds.core", version.ref = "live" }
+live-clics = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics", version.ref = "live" }
+live-codeforces = { module = "com.github.icpc.live-v3:org.icpclive.cds.codeforces", version.ref = "live" }
+live-pcms = { module = "com.github.icpc.live-v3:org.icpclive.cds.pcms", version.ref = "live" }
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }

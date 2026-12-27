@@ -1,9 +1,25 @@
 rootProject.name = "autoanalyst"
-include("api", "api-model", "api-client")
+include("api", "api-model", "api-client", "live-v3-adapter")
+
+providers.gradleProperty("liveV3Path").orNull?.let { checkout ->
+    includeBuild(checkout) {
+        dependencySubstitution {
+            val group = "com.github.icpc.live-v3:org.icpclive.cds"
+            substitute(module("$group.core")).using(project(":cds:core"))
+            for (plugin in listOf("clics", "codeforces", "pcms")) {
+                substitute(module("$group.$plugin")).using(project(":cds:plugins:$plugin"))
+            }
+        }
+    }
+}
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         mavenCentral()
+        exclusiveContent {
+            forRepository { maven("https://jitpack.io") }
+            filter { includeGroup("com.github.icpc.live-v3") }
+        }
     }
 }

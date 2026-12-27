@@ -25,6 +25,7 @@ internal data class ApiConfig(
     val external: Listener = Listener(8099),
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
     val database: DatabaseConfig,
+    val ingestion: IngestionConfig? = null,
 )
 
 internal class Secret(val value: String) {
@@ -35,6 +36,7 @@ internal class Configuration(
     val common: CommonConfig,
     val api: ApiConfig,
     val databasePassword: Secret,
+    val ingestion: Ingestion?,
 )
 
 internal class ConfigError(message: String) : Exception(message)
@@ -88,5 +90,5 @@ internal fun loadConfiguration(directory: Path): Configuration {
         if (content.isBlank()) throw ConfigError("$apiFile: database.passwordFile is empty")
         Secret(content)
     }
-    return Configuration(common, api.copy(database = database), password)
+    return Configuration(common, api.copy(database = database), password, api.ingestion?.load(apiFile))
 }

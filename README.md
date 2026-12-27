@@ -28,6 +28,8 @@ Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linu
 
 Register each module in [settings.gradle.kts](settings.gradle.kts). Applying `alias(libs.plugins.kotlin.jvm)` in a module's `plugins` block selects the shared Java 21 toolchain and Kotlin test setup on JUnit Platform. Pin library and plugin versions in the [version catalog](gradle/libs.versions.toml).
 
+The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit/4db3b0c158615927499b23172a3906bbbe507d16) through JitPack. To test a local checkout, use `./gradlew -PliveV3Path=/path/to/live-v3 build`. The composite substitutes CDS core and all three packaged plugins together. The included build can download its own JDK 17 toolchain. Keep `JAVA_HOME` on JDK 21.
+
 ## Run the API
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
@@ -41,6 +43,12 @@ api/build/install/api/bin/api serve --config /path/to/contest
 ```
 
 Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
+
+Both commands load native live-v3 configuration when `ingestion` is present. Opening the feed and applying the rules are planned for later M1 steps.
+
+- `settingsFile` selects a [CDS source](examples/config/cds/settings.json). The package includes CLICS (`clics`), Codeforces (`cf`) and PCMS (`pcms`). Replace the example URL with the contest API base URL. For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings.
+- For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
+- `tuningFiles` lists zero or more [native rule arrays](examples/config/cds/advanced.json). Both file order and rule order are preserved.
 
 Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 

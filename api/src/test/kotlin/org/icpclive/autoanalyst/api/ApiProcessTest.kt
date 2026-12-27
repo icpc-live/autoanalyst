@@ -10,6 +10,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.appendText
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -174,6 +175,34 @@ class ApiProcessTest {
                 assertContains(logs, "api.yaml")
                 assertContains(logs, "internal.port")
             }
+        }
+    }
+
+    @Test
+    fun packagedApiDiscoversCdsPluginsOffline() {
+        configure(8100, 8099)
+        api.appendText("\ningestion: {settingsFile: settings.json, credentialsFile: credentials.json, tuningFiles: [rules.json]}")
+        directory.resolve("credentials.json").writeText("""{"secret":"SENSITIVE_VALUE"}""")
+        directory.resolve("rules.json").writeText("""[{"type":"overrideGroups","rules":{}}]""")
+        val file = directory.resolve("settings.json")
+        val ref = "\$creds.secret"
+        for (settings in listOf(
+            """{"type":"clics","feeds":[{"source":"https://example.invalid","contestId":"007"}]}""",
+            """{"type":"pcms","source":"https://example.invalid"}""",
+            """{"type":"cf","contestId":7,"apiKey":"$ref","apiSecret":"$ref"}""",
+        )) {
+            file.writeText(settings)
+            runApi("validate-config") { process ->
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                assertEquals(0, process.exitValue(), logs)
+                assertContains(logs, "configuration_valid")
+            }
+        }
+        directory.resolve("credentials.json").writeText("{}")
+        runApi("validate-config") { process ->
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(2, process.exitValue(), logs)
+            assertContains(logs, "settings.json")
         }
     }
 

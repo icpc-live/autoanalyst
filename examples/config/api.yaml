@@ -12,3 +12,8 @@ database:
   name: autoanalyst
   user: autoanalyst
   passwordFile: /run/secrets/postgres-password
+
+ingestion:
+  settingsFile: cds/settings.json
+  tuningFiles:
+    - cds/advanced.json
