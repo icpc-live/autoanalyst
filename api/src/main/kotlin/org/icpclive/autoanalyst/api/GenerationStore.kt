@@ -17,7 +17,7 @@ private fun ResultSet.generation() = Generation(
     getLong("through_sequence"),
 )
 
-internal class GenerationStore(private val database: Database, private val contestId: String) {
+internal class GenerationStore(private val database: Database, private val contestId: String, private val tuning: Tuning = Tuning()) {
     suspend fun generations(): List<Generation> = database.transaction { handle ->
         handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest ORDER BY id DESC")
             .bind("contest", contestId)
@@ -40,27 +40,29 @@ internal class GenerationStore(private val database: Database, private val conte
 
         val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state = 'staged'")
             .bind("contest", contestId)
-            .map { row, _ -> row.generation() }.findOne().orElse(null)
+            .map { row, _ -> row.generation() to row.getString("tuning_hash") }.findOne().orElse(null)
         if (previous != null) {
-            if (matches(handle, previous, events)) return@transaction previous
-            handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.id)
+            if (previous.second == tuning.hash && matches(handle, previous.first, events)) return@transaction previous.first
+            handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.first.id)
         }
         val generation = handle.createQuery(
-            "INSERT INTO generation(contest_id, state, through_sequence) VALUES (:contest, 'staged', :size) RETURNING *",
-        ).bind("contest", contestId).bind("size", events.size).map { row, _ -> row.generation() }.one()
+            "INSERT INTO generation(contest_id, state, through_sequence, tuning, tuning_hash) VALUES (:contest, 'staged', :size, CAST(:tuning AS jsonb), :hash) RETURNING *",
+        ).bind("contest", contestId).bind("size", events.size)
+            .bind("tuning", tuning.json).bind("hash", tuning.hash).map { row, _ -> row.generation() }.one()
 
         for (chunk in events.asSequence().withIndex().chunked(PAGE_SIZE)) {
             val batch = handle.prepareBatch(
                 """
                 INSERT INTO generation_event
-                    (contest_id, generation_id, sequence, submission_id, contest_time_ms, recorded_at, payload)
-                VALUES (:contest, :generation, :sequence, :submission, :time, :observed, CAST(:payload AS jsonb))
+                    (contest_id, generation_id, sequence, submission_id, contest_time_ms, recorded_at, payload, original_metadata)
+                VALUES (:contest, :generation, :sequence, :submission, :time, :observed, CAST(:payload AS jsonb), CAST(:original AS jsonb))
                 """.trimIndent(),
             )
             for ((index, event) in chunk) {
                 val run = event.data as? Run
                 batch.bind("contest", contestId).bind("generation", generation.id).bind("sequence", index + 1)
                     .bind("submission", run?.id).bind("time", run?.contestTimeMs)
+                    .bind("original", event.original?.let { Json.encodeToString<ContestUpdate>(it) })
                     .bind("observed", event.recordedAt).bind("payload", Json.encodeToString(event.data)).add()
             }
             batch.execute()
@@ -73,26 +75,28 @@ internal class GenerationStore(private val database: Database, private val conte
         var cursor = 0L
         while (cursor < generation.throughSequence) {
             for (frame in page(handle, generation, cursor)) {
-                if (frame.data != events[cursor.toInt()].data) return false
+                if (frame.data != events[cursor.toInt()].data || frame.original != events[cursor.toInt()].original) return false
                 cursor = frame.sequence
             }
         }
         return true
     }
 
-    suspend fun page(generation: Generation, after: Long): List<WorkerFrame.Update> = database.transaction { page(it, generation, after) }
+    suspend fun page(generation: Generation, after: Long): List<WorkerFrame.Update> = database.transaction { page(it, generation, after).map { row -> WorkerFrame.Update(row.sequence, row.data) } }
 
-    private fun page(handle: Handle, generation: Generation, after: Long): List<WorkerFrame.Update> {
+    private data class Entry(val sequence: Long, val data: ContestUpdate, val original: ContestUpdate?)
+
+    private fun page(handle: Handle, generation: Generation, after: Long): List<Entry> {
         val frames = handle.createQuery(
             """
-            SELECT sequence, payload FROM generation_event
+            SELECT sequence, payload, original_metadata FROM generation_event
             WHERE contest_id = :contest AND generation_id = :generation AND sequence > :after AND sequence <= :end
             ORDER BY sequence LIMIT :limit
             """.trimIndent(),
         ).bind("contest", contestId).bind("generation", generation.id)
             .bind("after", after).bind("end", generation.throughSequence).bind("limit", PAGE_SIZE)
             .map { row, _ ->
-                WorkerFrame.Update(row.getLong("sequence"), Json.decodeFromString<ContestUpdate>(row.getString("payload")))
+                Entry(row.getLong("sequence"), Json.decodeFromString<ContestUpdate>(row.getString("payload")), row.getString("original_metadata")?.let { Json.decodeFromString<ContestUpdate>(it) })
             }.list()
         check(frames.size.toLong() == minOf(generation.throughSequence - after, PAGE_SIZE.toLong()))
         frames.forEachIndexed { index, frame -> check(frame.sequence == after + index + 1) }

@@ -39,7 +39,7 @@ fun main(args: Array<String>) {
     log.atInfo().addKeyValue("contestId", config.common.contestId).log("database_ready")
     try {
         database.use {
-            val store = GenerationStore(database, config.common.contestId)
+            val store = GenerationStore(database, config.common.contestId, config.ingestion?.plan ?: Tuning())
             config.ingestion?.let { source ->
                 val generation = runBlocking { store.stage(source.replay()) }
                 log.atInfo().addKeyValue("contestId", config.common.contestId)

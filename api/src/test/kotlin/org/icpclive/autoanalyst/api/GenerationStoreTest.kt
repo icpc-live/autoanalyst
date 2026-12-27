@@ -9,6 +9,7 @@ import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
+import org.icpclive.cds.tunning.TuningRule
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
@@ -25,6 +26,30 @@ class GenerationStoreTest {
     lateinit var directory: Path
 
     private fun TestDatabase.open() = Database.open(DatabaseConfig(name, "postgres", directory.resolve("unused"), port = port), Secret("test"))
+
+    @Test
+    fun tuningIdentityAndOriginalMetadataSurviveReplay() = runBlocking {
+        val settings = referenceSource(directory).settings
+        val rule = """{"type":"overrideProblems","rules":{"bridges":{"displayName":"X"}}}"""
+        val source = Ingestion(settings, TuningRule.listFromString("[$rule]"))
+        val same = Ingestion(settings, TuningRule.listFromString("[  $rule  ]"))
+        val different = Ingestion(settings, TuningRule.listFromString("[$rule, $rule]"))
+        TestDatabase().open().use { database ->
+            suspend fun stage(input: Ingestion) = GenerationStore(database, "test", input.plan).stage(input.replay())
+            val first = stage(source)
+            assertEquals(first, stage(same))
+            val second = stage(different)
+            assertTrue(first.id != second.id)
+            val labels = database.transaction {
+                it.createQuery(
+                    """SELECT original_metadata #>> '{problems,0,label}', payload #>> '{problems,0,label}', tuning_hash
+                       FROM generation_event e JOIN generation g ON g.id = e.generation_id AND g.contest_id = e.contest_id
+                       WHERE e.generation_id = :id AND sequence = 1""",
+                ).bind("id", second.id).map { row, _ -> List(3) { index -> row.getString(index + 1) } }.one()
+            }
+            assertEquals(listOf("A", "X", different.plan.hash), labels)
+        }
+    }
 
     @Test
     fun changesAreOrderedAndCurrentStateMatchesReplay() = runBlocking {

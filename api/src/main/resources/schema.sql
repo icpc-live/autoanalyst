@@ -7,6 +7,8 @@ CREATE TABLE public.generation (
     contest_id text NOT NULL REFERENCES public.contest,
     id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
     state text NOT NULL CHECK (state IN ('staged', 'aborted')),
+    tuning jsonb NOT NULL,
+    tuning_hash text NOT NULL,
     through_sequence bigint NOT NULL CHECK (through_sequence BETWEEN 1 AND 9007199254740991),
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (contest_id, id)
@@ -24,6 +26,8 @@ CREATE TABLE public.generation_event (
     contest_time_ms bigint,
     recorded_at timestamptz NOT NULL,
     payload jsonb NOT NULL,
+    original_metadata jsonb,
+    CHECK ((submission_id IS NULL) = (original_metadata IS NOT NULL)),
     PRIMARY KEY (contest_id, generation_id, sequence),
     FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation,
     CHECK ((submission_id IS NULL) = (contest_time_ms IS NULL)),

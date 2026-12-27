@@ -45,11 +45,11 @@ api/build/install/api/bin/api serve --config /path/to/contest
 
 Both commands read [common.yaml](examples/config/common.yaml) and [api.yaml](examples/config/api.yaml) once from the selected directory. Use exact YAML field names and one mapping per file. Duplicate keys, unknown fields, anchors and environment substitutions are rejected. Validation checks settings and files offline. Invalid configuration exits with code 2.
 
-Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. For now it accepts one local CLICS file without emulation, previous days or tuning. Keep the file unchanged during startup.
+Both commands load native live-v3 configuration when `ingestion` is present. Omitting it skips ingestion. Only `serve` reads the contest events. For now it accepts one local CLICS file without emulation or previous days. Keep the file unchanged during startup.
 
 - `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. Offline configuration validation also supports HTTP CLICS, Codeforces (`cf`) and PCMS (`pcms`) settings.
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
-- `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Keep it empty for replay until M1.3.
+- `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Rules run on native metadata in order. A change to the effective configuration starts a new generation even when the resulting labels are identical. Keep secrets out of tuning files.
 
 Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 
@@ -93,7 +93,7 @@ curl -N "$base/generations/1/event-feed?after=2"
 
 The `application/x-ndjson` feed starts at sequence 1 by default. `after` skips positions through the last applied sequence. [Update frames](api/src/test/resources/contracts/v1/worker-run.json) carry a complete resource replacement. The [final marker](api/src/test/resources/contracts/v1/sync-complete.json) repeats the generation's `throughSequence` and closes this finite stream. An end-of-file before the marker is a failed replay. A cursor at the boundary returns the marker alone. Invalid or future cursors return HTTP 400, unknown generations 404 and aborted feeds 410.
 
-The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Until thaw reconciliation lands, runs submitted at or after freeze stay pending, including after synthetic finalization at end of input.
+The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Runs submitted at or after the effective freeze stay pending until the source explicitly reports thaw. The API then re-reads the file for the current verdicts. Finalization alone leaves these runs pending.
 
 Kotlin consumers depend on `:api-client` and reuse one `AutoAnalystClient` per server. Call the suspending method from a coroutine and close the client on shutdown.
 

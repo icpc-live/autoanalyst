@@ -14,7 +14,13 @@ internal data class IngestionConfig(
     val tuningFiles: List<Path> = emptyList(),
 )
 
-internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>)
+internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>) {
+    val plan = try {
+        Tuning(tuning)
+    } catch (_: Exception) {
+        throw ConfigError("ingestion.tuningFiles must be serializable and contain no credentials")
+    }
+}
 
 internal fun IngestionConfig.load(apiFile: Path): Ingestion {
     fun <T> read(field: String, file: Path, decode: (Path) -> T): T {
