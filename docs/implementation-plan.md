@@ -87,6 +87,20 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 - [ ] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
 - [ ] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
 
+### Proposed delivery order for M5
+
+Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three reviewable changes so an analyst can use the read-only views before note editing and seeded activity are finished.
+
+| Step | Deliverable | Check before continuing |
+|---|---|---|
+| M5.1 | Serve the React shell on `/icat/contests/{contestId}/` with a status page, a development proxy and bundled assets. Pin Node and npm inputs, generate TypeScript from internal OpenAPI, and wire lint, unit tests and type freshness into Gradle. | A direct status link opens in development and from a packaged API. Missing assets and unknown API calls stay 404. A backend-only test requires no Node build. |
+| M5.2 | One feed per tab. Keep normalized resources and the applied cursor in memory. Use TanStack Query for current snapshots and filtered reads. Expose replay, disconnected, rebuilding and restricted-history states. | Replay the Kotlin fixtures in TypeScript. Force a reconnect and a generation switch while a scoreboard request is outstanding. Reject stale responses, discard removed items, and show no historical alerts. |
+| M5.3a | Share read-only scoreboard, team, problem and submission panels between routes. Link verdict history and contest status. Migrate the old scoreboard and teams calls to the v1 resources. | Verify official ranks, penalties, attempts and first solve. Open team and problem links directly and navigate back without losing filters. |
+| M5.3b | Add commentary and analyst note creation, revision, withdrawal and restoration. Resolve team and problem references, retain drafts, and distinguish unverified observations from withdrawals. | Retry a lost response with the same request ID. Preserve edits on a revision conflict. Check the CLICS item and stream after a correction. |
+| M5.3c | Submit one idempotent edit batch over HTTP. Link the contest timeline to team and problem filters. Document the migration of the optional legacy activity estimate separately from actual edit counts. | South's `A.cpp` appears once after duplicate delivery and remains visible after a rebuild. Real Git capture, attribution and interactive charts follow in M6. |
+| M5.4 | Compose those panels with FlexLayout. Start with the classic 2×2 workspace, then add the other presets and named local layouts. Keep each panel's filters, pause, pins and reading position independent. | Pause one panel, change another's filters, then resume and reload. Check keyboard navigation and saved layouts. Both panels share a single stream. |
+| M5.5 | Run Chromium against packaged services and PostgreSQL on the reference contest. Add the scenario to the root build and CI with failure traces. | South ranks first with 7 minutes and North second with 32. Verify three submissions, both solves, the wrong answer, one edit and a live analyst note. Keep the rejected-submission commentary assertion with the rule port in M7.1. |
+
 **Verify** first solve, WA/AC history, penalties, navigation and seeded activity in Chromium. Submit an analyst note in iCAT and observe it through live NDJSON and both commentary reads. Pause one panel while a second continues updating from the same connection.
 
 ## M6 — Collect and attribute real edits
