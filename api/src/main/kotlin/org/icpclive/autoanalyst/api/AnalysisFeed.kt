@@ -1,6 +1,5 @@
 package org.icpclive.autoanalyst.api
 
-import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.ContestState
@@ -9,8 +8,6 @@ import org.icpclive.autoanalyst.model.v1.Invalidation
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.jdbi.v3.core.Handle
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 private const val PAGE_SIZE = 128
 
@@ -95,53 +92,16 @@ internal class AnalysisJournal(private val handle: Handle, private val contest: 
 
 internal data class VisibleInputs(val state: ContestState, val runs: Map<String, Run>)
 
-internal class AnalysisFeed(private val database: Database, private val contest: String) {
-    suspend fun head(): Long? = database.transaction { handle ->
-        handle.createQuery("SELECT through_sequence FROM analysis_stream WHERE contest_id = :contest")
-            .bind("contest", contest).mapTo(Long::class.javaObjectType).findOne().orElse(null)
-    }
-
-    private suspend fun page(after: Long, through: Long) = database.transaction { handle ->
-        val rows = handle.createQuery(
-            """
-            SELECT sequence, payload FROM analysis_event
-            WHERE contest_id = :contest AND sequence > :after AND sequence <= :through
-            ORDER BY sequence LIMIT :limit
-            """.trimIndent(),
-        ).bind("contest", contest).bind("after", after).bind("through", through).bind("limit", PAGE_SIZE)
-            .map { row, _ -> row.getLong(1) to row.getString(2) }.list()
-        check(rows.size.toLong() == minOf(through - after, PAGE_SIZE.toLong())) { "Missing analysis history" }
-        rows.forEachIndexed { index, row -> check(row.first == after + index + 1) { "Analysis sequence gap" } }
-        rows
-    }
-
-    // A page owns a short read transaction. Never hold a connection while
-    // waiting for a socket, an idle contest, or the next batch of changes.
-    suspend fun stream(after: Long, boundary: Long, send: suspend (String) -> Unit) {
-        var cursor = after
-        suspend fun drain(through: Long) {
-            check(through >= cursor) { "Analysis cursor moved backwards" }
-            while (cursor < through) {
-                val rows = page(cursor, through)
-                send(rows.joinToString(separator = "") { it.second + "\n" })
-                cursor = rows.last().first
-            }
-        }
-        drain(boundary)
-        send(Json.encodeToString<AnalysisFrame>(AnalysisFrame.SyncComplete(boundary)) + "\n")
-        var idle = TimeSource.Monotonic.markNow()
-        while (true) {
-            val through = checkNotNull(head())
-            if (through == cursor) {
-                if (idle.elapsedNow() >= 10.seconds) {
-                    send("\n")
-                    idle = TimeSource.Monotonic.markNow()
-                }
-                delay(250)
-            } else {
-                drain(through)
-                idle = TimeSource.Monotonic.markNow()
-            }
-        }
-    }
+internal class AnalysisFeed(database: Database, contest: String) :
+    DurableFeed(
+        database,
+        contest,
+        "SELECT through_sequence FROM analysis_stream WHERE contest_id = :contest",
+        """
+        SELECT sequence, payload FROM analysis_event
+        WHERE contest_id = :contest AND sequence > :after AND sequence <= :through
+        ORDER BY sequence LIMIT :limit
+        """.trimIndent(),
+    ) {
+    override fun replayEnd(boundary: Long) = Json.encodeToString<AnalysisFrame>(AnalysisFrame.SyncComplete(boundary))
 }

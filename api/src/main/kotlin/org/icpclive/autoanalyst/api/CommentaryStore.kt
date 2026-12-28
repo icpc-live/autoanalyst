@@ -41,12 +41,12 @@ internal class CommentaryStore(database: Database, contest: String) {
     suspend fun list(includeRetracted: Boolean = false) = read { commentary().list(includeRetracted) }
     suspend fun get(id: Long) = read { commentary().get(id) }
     suspend fun history(id: Long) = read { commentary().history(id) }
-    suspend fun write(id: Long?, request: NoteWrite) = read { commentary().write(this, id, request) }
+    suspend fun write(id: Long?, request: NoteWrite) = read { commentary().write(id, request) }
 }
 
 // All writers acquire this lock after the generation lock, including the
 // activation transaction. No event position can pass an uncommitted revision.
-internal class CommentaryJournal(private val handle: Handle, private val contest: String, private val active: Boolean) {
+internal class CommentaryJournal(private val handle: Handle, private val contest: String, private val active: Boolean, private val view: ActiveContest.View) {
     private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest)
 
     fun lock() {
@@ -100,18 +100,19 @@ internal class CommentaryJournal(private val handle: Handle, private val contest
         }
         handle.createUpdate(
             """
-            INSERT INTO commentary_revision(contest_id, commentary_id, revision, author, content, external_sequence)
-            VALUES (:contest, :id, :revision, :author, CAST(:content AS jsonb), :position)
+            INSERT INTO commentary_revision(contest_id, commentary_id, revision, author, content, external_sequence, external_event)
+            VALUES (:contest, :id, :revision, :author, CAST(:content AS jsonb), :position, CAST(:event AS jsonb))
             """.trimIndent(),
         ).bind("contest", contest).bind("id", id).bind("revision", revision).bind("author", author)
-            .bind("content", Json.encodeToString(content)).bind("position", position).execute()
+            .bind("content", Json.encodeToString(content)).bind("position", position)
+            .bind("event", position?.let { externalEvent(id, content, view.state().contest.phase) }).execute()
         val item = get(id)
         // Staged revisions enter the activation snapshot exactly once.
         if (active) AnalysisJournal(handle, contest).record { AnalysisFrame.Revision(it, item) }
         return item
     }
 
-    fun write(view: ActiveContest.View, id: Long?, request: NoteWrite): Commentary {
+    fun write(id: Long?, request: NoteWrite): Commentary {
         if (!request.requestId.validText() || request.requestId.length > 128 || !request.author.validText()) throw InvalidNote()
         val note = request.note
         if (note != null && (!note.message.validText() || note.submissionIds.any { !it.validText() })) throw InvalidNote()

@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. The internal [analysis feed](#follow-the-analysis-feed) streams contest updates, automatic commentary, analyst notes, revisions and retractions. External CLICS delivery follows in M3.4. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. The internal [analysis feed](#follow-the-analysis-feed) streams contest updates, automatic commentary, analyst notes, revisions and retractions. Broadcast clients can follow [external CLICS commentary](#receive-broadcast-commentary). For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M3.3.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M3.4.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -60,7 +60,7 @@ curl -i http://127.0.0.1:8100/health/live
 curl -i http://127.0.0.1:8100/health/ready
 ```
 
-Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.4.
+Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 serves only the three read-only commentary routes.
 
 The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
 
@@ -120,6 +120,18 @@ The `application/x-ndjson` feed starts at sequence 1 by default. `after` skips p
 Each request captures a fixed, committed upper sequence, including for a connected source. To read later updates, reconnect at the last applied position. While staged, `throughSequence` stays at `boundarySequence`. Later inputs accumulate in `bufferedCount`. After activation, `throughSequence` includes those inputs and the marker includes `boundarySequence` whenever the two positions differ.
 
 The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Runs submitted at or after the effective freeze stay pending until the source explicitly reports thaw. The API then re-reads the file for the current verdicts. Finalization alone leaves these runs pending.
+
+The first line returned for `after=2` in this example is the accepted submission by South.
+
+```jsonl
+{"type":"update","sequence":3,"data":{"type":"run.v1","id":"102","teamId":"2","problemId":"bridges","contestTimeMs":420000,"testedTimeMs":425000,"languageId":"cpp","accountId":null,"isHidden":false,"result":{"type":"icpc","verdict":{"shortName":"AC","addsPenalty":false,"accepted":true},"isFirstToSolveRun":false,"isAfterFirstOk":false}}}
+```
+
+After updates 4 and 5 the server sends this line and closes the response.
+
+```jsonl
+{"type":"sync-complete","throughSequence":5}
+```
 
 Kotlin consumers depend on `:api-client` and reuse one `AutoAnalystClient` per server. Call the suspending method from a coroutine and close the client on shutdown.
 
@@ -211,6 +223,16 @@ curl -N http://127.0.0.1:8100/api/v1/contests/practice/analysis-feed
 
 Each nonblank line contains one [analysis frame](docs/autoanalyst-api-design.md#analysis-feed-payloads). Replay starts at sequence 1. A single `sync-complete` line marks the end of replay, then the connection stays open for live events. Ignore blank keepalives. A scoreboard or worker invalidation means the client should refresh the corresponding resource.
 
+In this example replay ends at analysis position 8. The scoreboard covers five worker inputs. A worker change arrives live at position 9.
+
+```jsonl
+{"type":"scoreboard","sequence":6,"generation":1,"revision":1,"throughSequence":5,"operation":"invalidate"}
+{"type":"workers","sequence":7,"operation":"invalidate"}
+{"type":"workers","sequence":8,"operation":"invalidate"}
+{"type":"sync-complete","throughSequence":8}
+{"type":"workers","sequence":9,"operation":"invalidate"}
+```
+
 To reconnect, pass the last sequence applied to your retained state. For example, after applying sequence 8, request `/analysis-feed?after=8`. The Kotlin client exposes the same stream as `client.analysisFeed("practice", after = 8)`. Collect a new flow after a disconnect. Start from zero if you lost the state. The analysis cursor is independent of the Katalyzer input sequence and the external commentary token.
 
 The API returns HTTP 503 while synchronizing or waiting for activation, 404 for an unknown contest and 400 for an invalid, repeated, negative or future cursor.
@@ -240,7 +262,28 @@ curl "$base/commentary/$id/history"
 
 Send an explicit `"note":null` with a fresh request ID and the expected revision to withdraw the note. A later full replacement restores it under the same ID. The collection hides withdrawals unless `includeRetracted=true`. Individual reads and history retain them. Human writes cannot edit an automatic item.
 
-The [commentary protocol](docs/autoanalyst-api-design.md#commentary-revisions-in-m32) describes how a visible change enters the durable external log. The external HTTP endpoints arrive in M3.4.
+The [commentary protocol](docs/autoanalyst-api-design.md#commentary-revisions-in-m32) describes how a visible change enters the durable external log.
+
+## Receive broadcast commentary
+
+Use the literal path segment `contest` even when the configured ID is `practice`. Start the feed in a separate terminal before creating the example note. The three paths return HTTP 503 until activation and during source synchronization.
+
+```sh
+broadcast=http://127.0.0.1:8099/api/contests/contest
+curl -N "$broadcast/event-feed"
+curl "$broadcast/commentary"
+curl "$broadcast/commentary/4"
+```
+
+The [CLICS 2023-06 stream](docs/autoanalyst-api-design.md#external-feed-and-corrections) replays public revisions in order and stays open. Ignore blank lines. Each [event](api/src/test/resources/contracts/v1/external-note.json) has an opaque `token`. Replace commentary by string `id` using the complete `data` object. A withdrawal updates the original ID with correction text. Collection and item reads return current public objects, including corrections. Unknown IDs return HTTP 404.
+
+Save the token after applying each change. To resume, set `token` to the last saved value and run the following command.
+
+```sh
+curl -N -G --data-urlencode "since_token=$token" "$broadcast/event-feed"
+```
+
+An unknown, empty or repeated `since_token` returns HTTP 400. If you lose the cursor, replay from the start and deduplicate known tokens. Replaying a revision must never trigger another announcement.
 
 ## Reference contest
 

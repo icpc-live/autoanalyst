@@ -3,14 +3,11 @@ package org.icpclive.autoanalyst.api
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.jsonSchema
-import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.openapi.describe
 import io.ktor.utils.io.ExperimentalKtorApi
-import io.ktor.utils.io.writeStringUtf8
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 
@@ -33,15 +30,7 @@ internal fun Route.analysisRoute(contest: String, progress: Progress, feed: Anal
             call.respond(HttpStatusCode.BadRequest, ApiError("invalid_cursor", "Expected one nonnegative after value within the analysis feed"))
             return@get
         }
-        call.response.header("Cache-Control", "no-store")
-        call.response.header("X-Accel-Buffering", "no")
-        call.respondBytesWriter(contentType = ndjson) {
-            feed.stream(after, boundary) { page ->
-                check(progress.ready) { "Analysis stream suspended" }
-                writeStringUtf8(page)
-                flush()
-            }
-        }
+        call.respondFeed(feed, progress, after, boundary)
     }.describe {
         operationId = "followAnalysis"
         summary = "Replay and follow visible contest changes"

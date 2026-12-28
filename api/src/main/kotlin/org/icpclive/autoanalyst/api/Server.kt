@@ -74,7 +74,7 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
         }
     }
     start("external", config.api.external) {
-        // Only the CLICS commentary routes will be registered on this server.
+        routing { externalRoutes(ExternalCommentary(database, config.common.contestId), store.progress) }
     }
     ready.set(true)
     log.atInfo()

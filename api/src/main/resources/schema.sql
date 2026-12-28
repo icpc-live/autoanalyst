@@ -141,10 +141,19 @@ CREATE TABLE public.commentary_revision (
     author text,
     content jsonb NOT NULL,
     external_sequence bigint CHECK (external_sequence > 0),
+    external_event jsonb,
+    CHECK ((external_sequence IS NULL) = (external_event IS NULL)),
+    CHECK (external_event IS NULL OR (
+        external_event->>'token' IS NOT NULL AND external_event->>'type' = 'commentary'
+        AND external_event->>'id' = commentary_id::text AND external_event->'data'->>'id' = commentary_id::text
+    ) IS TRUE),
     PRIMARY KEY (contest_id, commentary_id, revision),
     FOREIGN KEY (contest_id, commentary_id) REFERENCES public.commentary,
     UNIQUE (contest_id, external_sequence)
 );
+
+CREATE UNIQUE INDEX commentary_token ON public.commentary_revision (contest_id, (external_event->>'token'))
+    WHERE external_sequence IS NOT NULL;
 
 -- Retain the original response target even after subsequent edits and retries.
 CREATE TABLE public.note_request (

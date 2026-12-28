@@ -5,6 +5,7 @@ import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestState
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.SubmissionRevision
@@ -29,7 +30,7 @@ internal class ActiveContest(private val database: Database, private val contest
     }
 
     class View(private val handle: Handle, private val contest: String, private val generation: Generation) {
-        fun commentary() = CommentaryJournal(handle, contest, active = true)
+        fun commentary() = CommentaryJournal(handle, contest, generation.state == GenerationState.ACTIVE, this)
 
         private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest).bind("id", generation.id)
 

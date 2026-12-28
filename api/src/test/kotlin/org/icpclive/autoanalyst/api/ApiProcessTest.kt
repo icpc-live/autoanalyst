@@ -323,6 +323,38 @@ class ApiProcessTest {
     }
 
     @Test
+    fun externalCommentaryReplaysAndCorrectsAcrossRestart() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val broadcast = BroadcastChecks(external, directory)
+        runApi("serve") { process ->
+            awaitStartup(process)
+            for (path in listOf("/commentary", "/commentary/1", "/event-feed")) {
+                assertEquals(503, status(external, "/api/contests/contest$path"))
+                assertEquals(404, status(internal, "/api/contests/contest$path", hostPort = external))
+                assertEquals(404, status(external, "/api/contests/practice$path"))
+            }
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                    broadcast.verifyLive(client)
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        runApi("serve") { process ->
+            awaitStartup(process)
+            runBlocking { awaitCondition { status(internal, "/health/ready") == 200 } }
+            broadcast.verifyRestart()
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun analysisFeedReplaysThenFollowsAndResumesAcrossApiRestart() {
         val (internal, external) = ports()
         configure(internal, external)
@@ -550,6 +582,7 @@ class ApiProcessTest {
                         val displaced = solves.single { it.content.retracted }
                         assertEquals("submission:102", displaced.logicalKey)
                         assertEquals("submission:101", solves.single { !it.content.retracted }.logicalKey)
+                        BroadcastChecks(external, directory).verifyAutomaticCorrection(displaced.id, solves.single { !it.content.retracted }.id)
                         val revisions = client.commentaryHistory("practice", displaced.id)
                         assertEquals(listOf(false, true), revisions.map { it.content.retracted })
                         assertTrue(revisions.all { it.content.submissionIds == listOf("102") && it.enteredFeedAt == displaced.enteredFeedAt })
