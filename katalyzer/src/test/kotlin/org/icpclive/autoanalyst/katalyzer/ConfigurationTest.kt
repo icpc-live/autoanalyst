@@ -26,6 +26,9 @@ class ConfigurationTest {
         assertEquals(500, loadConfiguration(directory, "extra", null).scoreboardMinIntervalMs)
         file.writeText("scoreboard: true\nscoreboardMinInterval: -1s")
         assertFailsWith<ConfigError> { loadConfiguration(directory, "extra", null) }
+        val rejected = read("{type: RejectedSubmissions, version: v1}")
+        assertEquals(rejected, read("{type: RejectedSubmissions, version: v1, settings: {normalRankThreshold: 10}}"))
+        assertNotEquals(rejected, read("{type: RejectedSubmissions, version: v1, settings: {normalRankThreshold: 0}}"))
         val first = read("{type: RankPredictor, version: v1}")
         assertEquals(first, read("{type: RankPredictor, version: v1, settings: {freezeRankThreshold: 10, rankThreshold: 10}}"))
         assertNotEquals(first, read("{type: RankPredictor, version: v1, settings: {rankThreshold: 2}}"))
@@ -34,6 +37,7 @@ class ConfigurationTest {
             read("{type: RankPredictor, version: v1, settings: {rankThreshold: 2, freezeRankThreshold: 2}}"),
         )
         for (invalid in listOf(
+            "{type: RejectedSubmissions, version: v1, settings: {normalRankThreshold: -1}}",
             "{type: unknown, version: v1}",
             "{type: RankingChange, version: v2}",
             "{type: RankingChange, version: v1, settings: {breakingPrioRanks: 12}}",

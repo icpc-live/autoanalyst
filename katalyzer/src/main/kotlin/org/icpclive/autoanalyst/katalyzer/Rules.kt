@@ -203,3 +203,36 @@ internal class RankPredictor(private val threshold: Int, private val frozenThres
         message("$submitted. If correct, they might $prediction", CommentaryPriority.NORMAL, tags)
     }
 }
+
+internal class RejectedSubmissions(private val normalRankThreshold: Int) : RunRule {
+    override fun evaluate(change: RunChange): Evaluation? = with(change) {
+        val result = run.result as? Result.Icpc ?: return null
+        if (!trigger || run.isHidden || result.verdict == (previous?.result as? Result.Icpc)?.verdict) return null
+        // An AC explicitly supersedes a previous rejection, even when replay
+        // starts with the corrected verdict.
+        if (result.verdict.accepted) return empty()
+        val rank = standing?.rank ?: return null
+        if (rank <= 0) return empty()
+        // Legacy commentary follows the team's attempts across all problems
+        // until its first solve. Pending attempts describe what was known then.
+        val attempts = before?.earlierAttempts(run).orEmpty()
+        if (attempts.any { (it.result as? Result.Icpc)?.verdict?.accepted == true }) return empty()
+        val priority = if (rank <= normalRankThreshold) CommentaryPriority.NORMAL else CommentaryPriority.LOW
+        val text = buildString {
+            append("$team fails ")
+            append(if (attempts.isEmpty()) "its first attempt" else "again")
+            append(" on $problem due to ${result.shortOutcome()}")
+            if (attempts.isNotEmpty()) {
+                append(". Previous attempts:")
+                for (attempt in attempts) append(" ${attempt.result.shortOutcome()}")
+            }
+        }
+        message(text, priority, listOf("rejected"))
+    }
+
+    private fun Result.shortOutcome(): String = when (this) {
+        is Result.Pending -> "(pending)"
+        is Result.Icpc -> if (verdict.addsPenalty) verdict.shortName else "(${verdict.shortName})"
+        is Result.Ioi -> error("Expected an ICPC verdict")
+    }
+}

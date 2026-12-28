@@ -114,6 +114,50 @@ class RulesTest {
     }
 
     @Test
+    fun rejectsMatchLegacyMessagesAndUsePostVerdictRank() {
+        val type = "RejectedSubmissions"
+        val first = wa.copy(contestTimeMs = 60000, testedTimeMs = 120000)
+        val ce = Result.Icpc(Verdict("CE", false, false), false, false)
+        val second = wa.copy(id = "second", contestTimeMs = 180000, testedTimeMs = 240000, result = ce)
+        val other = rival.copy(contestTimeMs = 300000, testedTimeMs = 360000)
+        val waiting = pending.copy(id = "waiting", contestTimeMs = 420000)
+        val re = Result.Icpc(Verdict("RE", true, false), false, false)
+        val last = wa.copy(id = "last", contestTimeMs = 480000, testedTimeMs = 480000, result = re)
+        val inputs = arrayOf(contest, first, second, other, waiting, last, last)
+        val results = evaluate(type, *inputs, settings = mapOf("normalRankThreshold" to "1"))
+        val messages = results.flatMap { it.candidates }
+        assertEquals(listOf(120000L, 240000L, 480000L), messages.map { it.contestTimeMs })
+        assertEquals(
+            listOf(
+                "{team:007} fails its first attempt on {problem:bridges} due to WA",
+                "{team:007} fails again on {problem:bridges} due to (CE). Previous attempts: WA",
+                "{team:007} fails again on {problem:bridges} due to RE. Previous attempts: WA (CE) (pending)",
+            ),
+            messages.map { it.message },
+        )
+        assertEquals(listOf(CommentaryPriority.NORMAL, CommentaryPriority.NORMAL, CommentaryPriority.LOW), messages.map { it.priority })
+        assertTrue(messages.all { it.tags == listOf("rejected") })
+        val resumed = evaluate(type, *inputs, committedThrough = 5, settings = mapOf("normalRankThreshold" to "1"))
+        assertEquals(results.takeLast(1), resumed)
+    }
+
+    @Test
+    fun rejectHistoryIsTeamWideStrictlyEarlierAndReconcilesAnAcceptance() {
+        val type = "RejectedSubmissions"
+        val second = contest.problems.single().copy(id = "second", label = "B", ordinal = 1)
+        val two = contest.copy(problems = contest.problems + second)
+        val later = wa.copy(id = "later", problemId = second.id, contestTimeMs = 600000)
+        val sameTime = later.copy(id = "tie", result = ac.result)
+        val hidden = wa.copy(id = "hidden", contestTimeMs = 1, isHidden = true)
+        val results = evaluate(type, two, hidden, sameTime, wa, later, later.copy(result = ac.result), later)
+        assertEquals(listOf("submission:s-001", "submission:later", "submission:later"), results.flatMap { it.candidates }.map { it.logicalKey })
+        assertEquals("{team:007} fails again on {problem:second} due to WA. Previous attempts: WA", results.last().candidates.single().message)
+        assertTrue(results.single { it.sequence == 6L }.candidates.isEmpty())
+        assertTrue(evaluate(type, two, ac, later).flatMap { it.candidates }.isEmpty())
+        assertTrue(evaluate(type, two, ac).single().candidates.isEmpty())
+    }
+
+    @Test
     fun rejudgementReevaluatesBothFirstSolveSubjectsAndRestoresStableKeys() {
         val results = evaluate("ProblemFirstSolved", contest, ac, ac, rival, wa, ac)
         assertEquals(listOf(2L, 4L, 5L, 5L, 6L, 6L), results.map { it.sequence })

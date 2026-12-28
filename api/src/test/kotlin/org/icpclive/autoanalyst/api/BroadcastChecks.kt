@@ -27,6 +27,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
+// Start, finish, first solve, two rank changes, two milestones and a rejection.
+internal const val REFERENCE_COMMENTARY_COUNT = 8
+
 internal class BroadcastChecks(port: Int, private val directory: Path) {
     private val base = "http://127.0.0.1:$port/api"
     private val events = mutableListOf<JsonObject>()
@@ -79,7 +82,7 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
         post.disconnect()
 
         val id = stream().use { reader ->
-            repeat(3) { events.add(reader.nextEvent()) }
+            repeat(REFERENCE_COMMENTARY_COUNT) { events.add(reader.nextEvent()) }
             assertEquals(events.map { it.data }, read("/commentary").jsonArray.toList())
             val firstSolve = events.single { "first team to solve" in it.data.getValue("message").jsonPrimitive.content }
             assertEquals(Json.parseToJsonElement("""["102"]"""), firstSolve.data["submission_ids"])
@@ -102,14 +105,14 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
             assertEquals(JsonPrimitive("Correction. This commentary has been withdrawn."), corrected.data["message"])
             assertEquals(note.data["submission_ids"], corrected.data["submission_ids"])
             assertEquals(corrected.data, read("/commentary/${created.id}"))
-            assertEquals(events.take(3).map { it.data } + corrected.data, read("/commentary").jsonArray.toList())
+            assertEquals(events.take(REFERENCE_COMMENTARY_COUNT).map { it.data } + corrected.data, read("/commentary").jsonArray.toList())
             created.id
         }
         // An idle connection at the current head must accept future events.
         stream("?since_token=${events.last().token}").use { reader ->
             client.reviseNote("practice", id, request.copy(requestId = "restore", expectedRevision = 3))
             val restored = reader.nextEvent()
-            assertEquals(events[3].data, restored.data)
+            assertEquals(events[REFERENCE_COMMENTARY_COUNT].data, restored.data)
             events.add(restored)
         }
         assertEquals(events.size, events.map { it.token }.distinct().size)
@@ -152,14 +155,14 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
     fun verifyRestart() {
         // Retrying the same cursor can redeliver the same suffix, with stable tokens.
         repeat(2) {
-            stream("?since_token=${events[3].token}").use { reader ->
-                assertEquals(events.drop(4), List(2) { reader.nextEvent() })
+            stream("?since_token=${events[REFERENCE_COMMENTARY_COUNT].token}").use { reader ->
+                assertEquals(events.takeLast(2), List(2) { reader.nextEvent() })
             }
         }
         stream().use { reader ->
             assertEquals(events, List(events.size) { reader.nextEvent() })
             assertEquals("", reader.readLine())
         }
-        assertEquals(events.last().data, read("/commentary/4"))
+        assertEquals(events.last().data, read("/commentary/${events.last().getValue("id").jsonPrimitive.content}"))
     }
 }

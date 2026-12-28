@@ -392,7 +392,9 @@ class ApiProcessTest {
             assertEquals(attempts.first(), attempts.last())
             return messages
         }
-        val original = reconstruct(lines.take(11)).single()
+        val initial = reconstruct(lines.take(11))
+        assertEquals("Contest has started", initial.single { it.ruleId == "ContestStatusTransitions" && it.logicalKey == "contest:start" }.content.message)
+        val original = initial.single { it.ruleId == "RankPredictor" }
         assertEquals("RankPredictor", original.ruleId)
         assertFalse(original.unverified)
         // The later solve arrives first. The original pending state of 101
@@ -406,6 +408,10 @@ class ApiProcessTest {
         val solve = recovered.single { it.ruleId == "ProblemFirstSolved" }
         assertEquals("submission:102", solve.logicalKey)
         assertEquals(1, solve.revision)
+        val teams = recovered.single { it.ruleId == "AllTeamsSolvedOneProblem" }
+        val problems = recovered.single { it.ruleId == "AllProblemsSolved" }
+        assertEquals(listOf("103"), teams.content.submissionIds)
+        assertEquals(listOf("102"), problems.content.submissionIds)
         val changed = lines.toMutableList()
         changed[13] = changed[13].replace("\"AC\"", "\"WA\"")
         val corrected = reconstruct(changed)
@@ -415,6 +421,16 @@ class ApiProcessTest {
         assertEquals(2, withdrawn.revision)
         assertEquals("submission:103", corrected.single { it.ruleId == "ProblemFirstSolved" && !it.content.retracted }.logicalKey)
         assertEquals(prediction, corrected.single { it.id == original.id })
+        assertTrue(corrected.single { it.id == teams.id }.content.retracted)
+        assertEquals(listOf("103"), corrected.single { it.id == problems.id }.content.submissionIds)
+        val rejection = corrected.single { it.ruleId == "RejectedSubmissions" && it.logicalKey == "submission:102" }
+        assertEquals("{team:2} fails its first attempt on {problem:bridges} due to WA", rejection.content.message)
+        val restored = reconstruct(lines)
+        val milestone = restored.single { it.id == teams.id }
+        assertEquals(teams.content, milestone.content)
+        assertEquals(teams.enteredFeedAt, milestone.enteredFeedAt)
+        assertEquals(3, milestone.revision)
+        assertTrue(restored.single { it.id == rejection.id }.content.retracted)
     }
 
     @Test
@@ -484,7 +500,7 @@ class ApiProcessTest {
                     }
                     statement.executeQuery("SELECT count(*) FROM commentary_revision WHERE external_sequence IS NOT NULL").use {
                         assertTrue(it.next())
-                        assertEquals(3, it.getInt(1))
+                        assertEquals(REFERENCE_COMMENTARY_COUNT, it.getInt(1))
                     }
                 }
             }
@@ -531,7 +547,7 @@ class ApiProcessTest {
                 assertEquals(1, state().generation.id)
                 assertEquals(1, client.activeScoreboard("practice").generationId)
                 assertEquals(410, assertFailsWith<ApiException> { client.eventFeed("practice", 1).toList() }.status)
-                assertEquals(3, client.commentary("practice").size)
+                assertEquals(REFERENCE_COMMENTARY_COUNT, client.commentary("practice").size)
                 val note = client.createNote("practice", request)
                 assertEquals(200, status(external, "/api/contests/contest/commentary/${note.id}"))
             }
@@ -820,7 +836,7 @@ class ApiProcessTest {
                     assertEquals(AnalysisFrame.Activated(1, 1), replay.first())
                     assertEquals(client.contestState("practice"), replay.filterIsInstance<AnalysisFrame.State>().single().data)
                     assertEquals(client.submissions("practice"), replay.filterIsInstance<AnalysisFrame.Submission>().map { it.data })
-                    assertEquals(3, replay.filterIsInstance<AnalysisFrame.Revision>().size)
+                    assertEquals(REFERENCE_COMMENTARY_COUNT, replay.filterIsInstance<AnalysisFrame.Revision>().size)
                     assertEquals(1, replay.filterIsInstance<AnalysisFrame.Standings>().single().revision)
                     assertTrue(replay.any { it is AnalysisFrame.Workers })
                     assertEquals(through + 1, live.sequence)

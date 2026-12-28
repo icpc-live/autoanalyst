@@ -124,7 +124,17 @@ test("analysts follow one contest through standings, edits, commentary and corre
   const feed = await stream();
   try {
     const initial: { message: string; submission_ids: string[] }[] = [];
-    for (let i = 0; i < 3; i++) initial.push(await feed.next());
+    for (let i = 0; i < 8; i++) initial.push(await feed.next());
+    expect(initial.map((i) => i.message)).toEqual(
+      expect.arrayContaining([
+        "Contest has started",
+        "Contest is now over",
+        "All problems have now been solved",
+        "All teams have solved at least one problem",
+        "{team:1} fails its first attempt on {problem:bridges} due to WA",
+      ]),
+    );
+    await expect(all).toContainText("fails its first attempt");
     expect(
       initial.find((i) => i.message.includes("first team to solve"))
         ?.submission_ids,

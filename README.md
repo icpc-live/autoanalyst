@@ -192,20 +192,23 @@ The endpoint returns HTTP 404 until the first complete snapshot arrives. South (
 
 ### Configure automatic commentary
 
-The [example worker](examples/config/workers/main.yaml) runs three ICPC rules alongside the scoreboard. Each rule has an explicit `type`, `version: v1` and optional `settings`. The worker validates the configuration offline. Unknown rules, versions and settings fail validation.
+The [example worker](examples/config/workers/main.yaml) runs seven rules alongside the scoreboard. Phase announcements work across scoring modes. The other six rules use ICPC scoring. Each rule has an explicit `type`, `version: v1` and optional `settings`. The worker validates the configuration offline. Unknown rules, versions and settings fail validation.
 
 | Rule | When it runs | Settings |
 |---|---|---|
 | `ContestStatusTransitions` | Contest starts, enters a frozen running phase or finishes | None |
 | `AllProblemsSolved` | Every visible problem has a solve | None |
 | `AllTeamsSolvedOneProblem` | Every visible team has a solve | None |
+| `RejectedSubmissions` | A visible submission receives a rejected verdict before the team's first solve | `normalRankThreshold` defaults to 10 |
 | `ProblemFirstSolved` | A submission is judged or its first-solve status changes | None |
 | `RankingChange` | A verdict changes whether the team has solved the problem | `breakingPrioRanks` defaults to 5 and `normalPrioRanks` to 10 |
 | `RankPredictor` | A new submission arrives pending | `rankThreshold` defaults to 10. `freezeRankThreshold` defaults to the same value and is 25 in the example |
 
 Rank thresholds are inclusive and nonnegative. The breaking threshold must be at most the normal threshold. At or after the freeze, the predictor can report a submission without projecting its outcome. A feed that only delivers final verdicts yields no predictions.
 
-With the reference file, expect one [first-solve candidate](api/src/test/resources/contracts/v1/first-solve.json) for South on Bridges, two ranking messages and an empty ranking result for the wrong answer. A worker confirms their receipt before advancing its checkpoint. Only the final candidates for completed subjects appear at activation.
+Rejection messages cover earlier attempts by the same team across all problems, ordered by submission time. Pending attempts appear as `(pending)` and non-penalty verdicts in parentheses. A prior accepted attempt suppresses the message.
+
+With the reference file, expect eight messages. These cover contest start and finish, one [first solve](api/src/test/resources/contracts/v1/first-solve.json) for South on Bridges, two ranking changes, both solve milestones and North's wrong answer. A worker confirms their receipt before advancing its checkpoint. Only the final candidates for completed subjects appear at activation.
 
 For scoreboard-only operation set `rules: []`. To split work, move a rule from `workers/main.yaml` to `workers/extra.yaml` with `scoreboard: false`. Start both with their respective `--worker` IDs. Each process replays the entire generation. Only one current session can own each rule.
 
@@ -312,10 +315,10 @@ curl -H 'Content-Type: application/json' \
 
 The response includes `id`, `revision`, `recordedAt`, `enteredFeedAt` and [content](api/src/test/resources/contracts/v1/note-content.json). The API stores `Watch {team:2} on {problem:bridges}` as `message` and `Watch #t2 on #pA` as `analystMessage`. The author is supplied by the client. Keep the internal listener isolated.
 
-Use a new `requestId` for each change. Retrying an identical request returns its original revision, even if someone has since edited the note. On HTTP 409, read the latest revision before making a new edit. For example, replace `4` with the ID returned above and use its current revision.
+Use a new `requestId` for each change. Retrying an identical request returns its original revision, even if someone has since edited the note. On HTTP 409, read the latest revision before making a new edit. For example, replace `9` with the ID returned above and use its current revision.
 
 ```sh
-id=4
+id=9
 curl -X PUT -H 'Content-Type: application/json' \
   -d '{"requestId":"edit-1","author":"Ada","expectedRevision":1,"note":{"message":"#t2 solved #pA","contestTimeMs":435000,"submissionIds":["102"]}}' \
   "$base/commentary/$id"
@@ -334,7 +337,7 @@ Use the literal path segment `contest` even when the configured ID is `practice`
 broadcast=http://127.0.0.1:8099/api/contests/contest
 curl -N "$broadcast/event-feed"
 curl "$broadcast/commentary"
-curl "$broadcast/commentary/4"
+curl "$broadcast/commentary/9"
 ```
 
 The [CLICS 2023-06 stream](docs/autoanalyst-api-design.md#external-feed-and-corrections) replays public revisions in order and stays open. Ignore blank lines. Each [event](api/src/test/resources/contracts/v1/external-note.json) has an opaque `token`. Replace commentary by string `id` using the complete `data` object. A withdrawal updates the original ID with correction text. Collection and item reads return current public objects, including corrections. Unknown IDs return HTTP 404.

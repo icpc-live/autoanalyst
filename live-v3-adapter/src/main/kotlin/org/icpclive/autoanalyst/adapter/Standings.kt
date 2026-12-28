@@ -64,6 +64,12 @@ class ScoringState internal constructor(private val current: ContestStateWithSco
 
     fun submission(id: String): Run? = current.state.runsAfterEvent[id.toRunId()]?.let { RunUpdate(it).toModel() }
 
+    fun earlierAttempts(run: Run): List<Run> = runs.asSequence()
+        .filter { it.teamId.value == run.teamId && !it.isHidden && it.id.value != run.id && it.time.inWholeMilliseconds < run.contestTimeMs }
+        .sortedWith(compareBy(RunInfo::time, { it.id.value }))
+        .map { RunUpdate(it).toModel() }
+        .toList()
+
     fun standing(run: Run): ProblemStanding? {
         val team = run.teamId.toTeamId()
         val position = current.rankingAfter.order.indexOf(team)

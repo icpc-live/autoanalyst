@@ -37,6 +37,7 @@ private val factories = mapOf<String, (Settings) -> Rule>(
     "ContestStatusTransitions" to { ContestStatusTransitions },
     "AllProblemsSolved" to { Milestone.PROBLEMS },
     "AllTeamsSolvedOneProblem" to { Milestone.TEAMS },
+    "RejectedSubmissions" to { RejectedSubmissions(it.threshold("normalRankThreshold", 10)) },
     "ProblemFirstSolved" to { ProblemFirstSolved },
     "RankingChange" to { settings ->
         RankingChange(settings.threshold("breakingPrioRanks", 5), settings.threshold("normalPrioRanks", 10))
