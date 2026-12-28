@@ -130,6 +130,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contests/{contestId}/edit-batches/{batchId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Record one immutable batch per source and ID */
+        put: operations["submitEdits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read visible edits, verdict transitions and commentary in contest time */
+        get: operations["timeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/contests/{contestId}/state": {
         parameters: {
             query?: never;
@@ -513,6 +547,24 @@ export interface components {
             sequence: number;
             generation: number;
         };
+        /** EditReceipt */
+        EditReceipt: {
+            source: string;
+            batchId: string;
+            count: number;
+        };
+        /** AnalysisFrame.Edits */
+        "AnalysisFrame.Edits": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "edits";
+            sequence: number;
+            batch: components["schemas"]["EditReceipt"];
+            /** @enum {string} */
+            operation: "invalidate";
+        };
         /** AnalysisFrame.Head */
         "AnalysisFrame.Head": {
             /**
@@ -837,11 +889,52 @@ export interface components {
             throughSequence: number;
         };
         /** AnalysisFrame */
-        AnalysisFrame: components["schemas"]["AnalysisFrame.Activated"] | components["schemas"]["AnalysisFrame.Head"] | components["schemas"]["AnalysisFrame.Removed"] | components["schemas"]["AnalysisFrame.Revision"] | components["schemas"]["AnalysisFrame.Standings"] | components["schemas"]["AnalysisFrame.State"] | components["schemas"]["AnalysisFrame.Submission"] | components["schemas"]["AnalysisFrame.Workers"] | components["schemas"]["AnalysisFrame.SyncComplete"];
+        AnalysisFrame: components["schemas"]["AnalysisFrame.Activated"] | components["schemas"]["AnalysisFrame.Edits"] | components["schemas"]["AnalysisFrame.Head"] | components["schemas"]["AnalysisFrame.Removed"] | components["schemas"]["AnalysisFrame.Revision"] | components["schemas"]["AnalysisFrame.Standings"] | components["schemas"]["AnalysisFrame.State"] | components["schemas"]["AnalysisFrame.Submission"] | components["schemas"]["AnalysisFrame.Workers"] | components["schemas"]["AnalysisFrame.SyncComplete"];
+        /** Edit */
+        Edit: {
+            teamId: string;
+            path: string;
+            /** Format: date-time */
+            modifiedAt: string;
+            fileSizeBytes: number;
+            lineCount: number;
+            linesAdded: number;
+            linesRemoved: number;
+            languageId?: string | null;
+            inferredProblemId?: string | null;
+        };
+        /** EditBatch */
+        EditBatch: {
+            source: string;
+            /** Format: date-time */
+            capturedAt: string;
+            edits: components["schemas"]["Edit"][];
+        };
+        /** Observation */
+        Observation: {
+            source: string;
+            batchId: string;
+            edit: components["schemas"]["Edit"];
+        };
         /** SubmissionRevision */
         SubmissionRevision: {
             sequence: number;
             submission: components["schemas"]["run.v1"];
+        };
+        /** TimelineItem */
+        TimelineItem: {
+            id: string;
+            contestTimeMs: number;
+            /** Format: date-time */
+            recordedAt: string;
+            observation?: components["schemas"]["Observation"] | null;
+            submission?: components["schemas"]["SubmissionRevision"] | null;
+            commentary?: components["schemas"]["Commentary"] | null;
+        };
+        /** Timeline */
+        Timeline: {
+            generationId: number;
+            items: components["schemas"]["TimelineItem"][];
         };
         /** AnalystNote */
         AnalystNote: {
@@ -1367,6 +1460,126 @@ export interface operations {
                 };
             };
             /** @description Contest is not active */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    submitEdits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditBatch"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditReceipt"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting batch */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    timeline: {
+        parameters: {
+            query?: {
+                teamId?: string;
+                problemId?: string;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+                includeRetracted?: boolean;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
             503: {
                 headers: {
                     [name: string]: unknown;

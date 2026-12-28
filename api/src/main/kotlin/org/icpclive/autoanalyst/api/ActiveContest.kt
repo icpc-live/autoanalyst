@@ -33,7 +33,7 @@ internal class ActiveContest(private val database: Database, private val contest
         View(handle, contest, generation).resource()
     }
 
-    class View(private val handle: Handle, private val contest: String, private val generation: Generation) {
+    class View(val handle: Handle, val contest: String, private val generation: Generation) {
         fun commentary() = CommentaryJournal(handle, contest, generation.state == GenerationState.ACTIVE, this)
 
         private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest).bind("id", generation.id)
@@ -51,7 +51,7 @@ internal class ActiveContest(private val database: Database, private val contest
             "SELECT snapshot FROM scoreboard WHERE contest_id = :contest AND generation_id = :id",
         ).map { row, _ -> Json.decodeFromString<Scoreboard>(row.getString(1)) }.one()
 
-        private fun visibleRun(): (Run) -> Boolean {
+        fun visibleRun(): (Run) -> Boolean {
             val metadata = state().contest
             val teams = metadata.teams.map { it.id }.toSet()
             val problems = metadata.problems.map { it.id }.toSet()

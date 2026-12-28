@@ -1,0 +1,134 @@
+package org.icpclive.autoanalyst.api
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.openapi.Operation
+import io.ktor.openapi.jsonSchema
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingCall
+import io.ktor.server.routing.get
+import io.ktor.server.routing.openapi.describe
+import io.ktor.server.routing.put
+import io.ktor.utils.io.ExperimentalKtorApi
+import org.icpclive.autoanalyst.model.ApiError
+import org.icpclive.autoanalyst.model.v1.EditBatch
+import org.icpclive.autoanalyst.model.v1.EditReceipt
+import org.icpclive.autoanalyst.model.v1.Timeline
+
+private val badActivity = ApiError("invalid_activity", "Check the edit batch or timeline filters")
+
+private suspend inline fun <reified T : Any> RoutingCall.activity(contest: String, progress: Progress, active: ActiveContest, prepare: () -> ActiveContest.View.() -> T) {
+    if (pathParameters["contestId"] != contest) {
+        respond(HttpStatusCode.NotFound, unknownContest)
+        return
+    }
+    try {
+        val action = prepare()
+        val result = if (progress.ready) active.read { if (progress.historyRestricted && state().generation.id != progress.targetId) null else action() } else null
+        if (result == null) respond(HttpStatusCode.ServiceUnavailable, ApiError("contest_not_active", "Contest is not active")) else respond(result)
+    } catch (_: BadRequestException) {
+        respond(HttpStatusCode.BadRequest, badActivity)
+    } catch (_: ContentTransformationException) {
+        respond(HttpStatusCode.BadRequest, badActivity)
+    } catch (_: InvalidActivity) {
+        respond(HttpStatusCode.BadRequest, badActivity)
+    } catch (_: BatchConflict) {
+        respond(HttpStatusCode.Conflict, ApiError("batch_conflict", "Different edits for the same source and batch"))
+    }
+}
+
+private fun RoutingCall.filters(): TimelineFilter {
+    fun value(name: String) = request.queryParameters.getAll(name)?.let { it.singleOrNull()?.takeIf(String::isNotBlank) ?: throw InvalidActivity() }
+    fun time(name: String) = value(name)?.let { it.toLongOrNull() ?: throw InvalidActivity() }
+    val from = time("fromMs") ?: Long.MIN_VALUE
+    val until = time("untilMs") ?: Long.MAX_VALUE
+    if (from >= until) throw InvalidActivity()
+    return TimelineFilter(value("teamId"), value("problemId"), from, until, value("includeRetracted")?.let { it.toBooleanStrictOrNull() ?: throw InvalidActivity() } ?: false)
+}
+
+@OptIn(ExperimentalKtorApi::class)
+private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boolean) {
+    parameters {
+        path("contestId") {
+            schema = jsonSchema<String>()
+            required = true
+        }
+        if (write) {
+            path("batchId") {
+                schema = jsonSchema<String>()
+                required = true
+            }
+        } else {
+            query("teamId") { schema = jsonSchema<String>() }
+            query("problemId") { schema = jsonSchema<String>() }
+            query("fromMs") {
+                schema = jsonSchema<Long>()
+                description = "Inclusive contest time"
+            }
+            query("untilMs") {
+                schema = jsonSchema<Long>()
+                description = "Exclusive contest time"
+            }
+            query("includeRetracted") { schema = jsonSchema<Boolean>() }
+        }
+    }
+    if (write) {
+        requestBody {
+            required = true
+            ContentType.Application.Json { schema = jsonSchema<EditBatch>() }
+        }
+    }
+    responses {
+        HttpStatusCode.OK {
+            description = "Accepted"
+            ContentType.Application.Json { schema = jsonSchema<T>() }
+        }
+        HttpStatusCode.BadRequest {
+            description = "Invalid batch or filters"
+            ContentType.Application.Json { schema = jsonSchema<ApiError>() }
+        }
+        HttpStatusCode.NotFound {
+            description = "Unknown contest"
+            ContentType.Application.Json { schema = jsonSchema<ApiError>() }
+        }
+        HttpStatusCode.ServiceUnavailable {
+            description = "Waiting for activation"
+            ContentType.Application.Json { schema = jsonSchema<ApiError>() }
+        }
+        if (write) {
+            HttpStatusCode.Conflict {
+                description = "Conflicting batch"
+                ContentType.Application.Json { schema = jsonSchema<ApiError>() }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalKtorApi::class)
+internal fun Route.activityRoutes(contest: String, progress: Progress, active: ActiveContest) {
+    put("/edit-batches/{batchId}") {
+        call.activity<EditReceipt>(contest, progress, active) {
+            val id = requireNotNull(call.pathParameters["batchId"])
+            val batch = call.receive<EditBatch>()
+            return@activity { record(id, batch) }
+        }
+    }.describe {
+        operationId = "submitEdits"
+        summary = "Record one immutable batch per source and ID"
+        activitySpec<EditReceipt>(true)
+    }
+    get("/timeline") {
+        call.activity<Timeline>(contest, progress, active) {
+            val filter = call.filters()
+            return@activity { timeline(filter) }
+        }
+    }.describe {
+        operationId = "timeline"
+        summary = "Read visible edits, verdict transitions and commentary in contest time"
+        activitySpec<Timeline>(false)
+    }
+}

@@ -50,6 +50,10 @@ sealed interface AnalysisFrame {
     ) : Event
 
     @Serializable
+    @SerialName("edits")
+    data class Edits(override val sequence: Long, val batch: EditReceipt, val operation: Invalidation) : Event
+
+    @Serializable
     @SerialName("workers")
     data class Workers(override val sequence: Long, val operation: Invalidation) : Event
 }

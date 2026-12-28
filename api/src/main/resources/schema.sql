@@ -187,3 +187,13 @@ CREATE TABLE public.analysis_event (
     CHECK (payload ? 'sequence' AND (payload->>'sequence')::bigint = sequence),
     CHECK (payload ? 'type' AND payload->>'type' <> 'sync-complete')
 );
+
+-- Immutable collector inputs survive generation replacement and rule upgrades.
+CREATE TABLE public.edit_batch (
+    contest_id text NOT NULL REFERENCES public.contest,
+    source text NOT NULL,
+    batch_id text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    payload jsonb NOT NULL,
+    PRIMARY KEY (contest_id, source, batch_id)
+);

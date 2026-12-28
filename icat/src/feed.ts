@@ -105,6 +105,9 @@ export function createFeed(id: string) {
         // The activation transaction emits the standings invalidation after all replacements.
         replacing = false;
         break;
+      case "edits":
+        pending.activityRevision = frame.sequence;
+        break;
       case "workers":
         pending.workersRevision = frame.sequence;
         break;

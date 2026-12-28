@@ -231,6 +231,12 @@ The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-comp
 
 Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
 
+## Record edits and read the timeline
+
+Send [a batch](api/src/test/resources/contracts/v1/edit-batch.json) to `PUT /api/v1/contests/practice/edit-batches/{batchId}` on the internal listener. Reuse the source, batch ID and identical body on retry. A changed payload returns 409. Team and problem references use visible IDs. Paths are relative and unique per team in a batch. The optional `inferredProblemId` seeds attribution until M6.
+
+Read `GET /api/v1/contests/practice/timeline?teamId=2&problemId=bridges` for edits, submission transitions and latest commentary. Optional `fromMs` is inclusive and `untilMs` exclusive. Add `includeRetracted=true` for withdrawn messages. Re-read after an `edits` invalidation. The activity view counts observed edits and distinct teams. The legacy `/edit_activity/{id}` estimate of minutes is retired. Consumers requiring that estimate must migrate separately.
+
 ## Follow the analysis feed
 
 After first activation, open the internal NDJSON stream. Leave it running and [write a note](#read-and-write-commentary) in another terminal to see the live update.

@@ -1,3 +1,4 @@
+import { Timeline } from "./Timeline";
 import { Commentary } from "./Commentary";
 import { Results } from "./Results";
 import { Data, useLive, useData } from "./live";
@@ -105,6 +106,8 @@ export function Contest() {
                 {p[0]!.toUpperCase() + p.slice(1)}
               </NavLink>
             ))}
+            <NavLink to={root + "timeline"}>Timeline</NavLink>
+            <NavLink to={root + "activity"}>Activity</NavLink>
             <NavLink to={root + "status"}>Status</NavLink>
           </nav>
           <span role="status">{live.connection}</span>
@@ -141,6 +144,8 @@ export function Contest() {
         )}
         <main>
           <Routes>
+            <Route path="timeline" element={<Timeline />} />
+            <Route path="activity" element={<Timeline edits />} />
             <Route path="commentary/:id?" element={<Commentary />} />
             {(["scoreboard", "teams", "problems", "submissions"] as const).map(
               (p) => (

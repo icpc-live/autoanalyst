@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
@@ -13,6 +14,7 @@ import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.AnalystNote
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Commentary
+import org.icpclive.autoanalyst.model.v1.EditBatch
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.NoteWrite
@@ -589,6 +591,42 @@ class ApiProcessTest {
             broadcast.verifyRestart()
             process.destroy()
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun editBatchSurvivesDuplicateDeliveryAndForcedRebuild() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val batch = Json.decodeFromString<EditBatch>(requireNotNull(javaClass.getResource("/contracts/v1/edit-batch.json")).readText())
+        var generation = 0L
+        repeat(2) { pass ->
+            val flags = if (pass == 0) emptyArray() else arrayOf("--rebuild-contest")
+            runApi("serve", *flags) { process ->
+                awaitStartup(process)
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        val before = client.timeline("practice")
+                        assertTrue(before.generationId > generation)
+                        generation = before.generationId
+                        assertEquals(pass, before.items.count { it.observation != null })
+                        repeat(2) { assertEquals(1, client.submitEdits("practice", "commit1", batch).count) }
+                        val bad = batch.copy(edits = listOf(batch.edits.single().copy(path = "../A.cpp")))
+                        assertEquals(409, assertFailsWith<ApiException> { client.submitEdits("practice", "commit1", bad) }.status)
+                        assertEquals(400, assertFailsWith<ApiException> { client.submitEdits("practice", "commit2", bad) }.status)
+                        val item = client.timeline("practice", "2", "bridges", 300000, 300001).items.single()
+                        assertEquals(batch.edits.single(), item.observation?.edit)
+                        assertTrue(client.timeline("practice", "1").items.none { it.observation != null })
+                        assertTrue(client.timeline("practice", untilMs = 300000).items.none { it.observation != null })
+                        assertEquals(1, client.analysisFeed("practice").takeWhile { it !is AnalysisFrame.SyncComplete }.toList().count { it is AnalysisFrame.Edits })
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
         }
     }
 

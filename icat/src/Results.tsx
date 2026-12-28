@@ -1,3 +1,4 @@
+import { Edits } from "./Timeline";
 import { Entries } from "./Commentary";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -6,7 +7,8 @@ import { useData } from "./live";
 import type { Run } from "./feed";
 import css from "./App.module.css";
 
-export function clock(ms: number) {
+export function clock(ms: number): string {
+  if (ms < 0) return "−" + clock(-ms);
   const seconds = Math.floor(ms / 1000);
   return [
     Math.floor(seconds / 3600),
@@ -276,6 +278,7 @@ export function Results({
           ))}
           {(team || problem) && (
             <>
+              <Edits filter={team ? { teamId: id } : { problemId: id }} />
               <h2>Commentary</h2>
               <Entries filter={team ? { teamId: id } : { problemId: id }} />
             </>

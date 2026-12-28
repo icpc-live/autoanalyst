@@ -38,6 +38,8 @@ import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.ContestState
+import org.icpclive.autoanalyst.model.v1.EditBatch
+import org.icpclive.autoanalyst.model.v1.EditReceipt
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Problem
@@ -48,6 +50,7 @@ import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.SubmissionRevision
 import org.icpclive.autoanalyst.model.v1.Team
+import org.icpclive.autoanalyst.model.v1.Timeline
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
@@ -103,6 +106,21 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
 
     suspend fun contestState(contestId: String): ContestState = http.get { contestPath(contestId, "state") }.checked().body()
+
+    suspend fun submitEdits(contestId: String, batchId: String, batch: EditBatch): EditReceipt = http.put {
+        contestPath(contestId, "edit-batches", batchId)
+        contentType(ContentType.Application.Json)
+        setBody(batch)
+    }.checked().body()
+
+    suspend fun timeline(contestId: String, teamId: String? = null, problemId: String? = null, fromMs: Long? = null, untilMs: Long? = null, includeRetracted: Boolean = false): Timeline = http.get {
+        contestPath(contestId, "timeline")
+        parameter("teamId", teamId)
+        parameter("problemId", problemId)
+        parameter("fromMs", fromMs)
+        parameter("untilMs", untilMs)
+        parameter("includeRetracted", includeRetracted)
+    }.checked().body()
 
     suspend fun teams(contestId: String): List<Team> = http.get { contestPath(contestId, "teams") }.checked().body()
 
