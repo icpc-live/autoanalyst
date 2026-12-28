@@ -70,6 +70,8 @@ private inline fun <reified T : Rule> List<ConfiguredRule>.ofType() = mapNotNull
 internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThrough: Long = 0) {
     private val contestRules = rules.ofType<MetadataRule>()
     private val runRules = rules.ofType<RunRule>()
+    private val milestones = rules.ofType<Milestone>()
+    private val coverage = MilestoneCoverage()
     private var metadata: ContestMetadata? = null
     private var metadataAt = 0L
     private var last: ScoringState? = null
@@ -110,6 +112,16 @@ internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThro
             }
         }
         if (input is Run) revisions[input.id] = frame.sequence
+        if (milestones.isNotEmpty() && info.scoring == Scoring.ICPC && coverage.update(state, input is ContestMetadata)) {
+            for ((assignment, rule) in milestones) {
+                val evaluation = coverage.evaluate(rule, info) ?: continue
+                if (frame.sequence <= committedThrough) continue
+                val closing = evaluation.candidates.singleOrNull()?.submissionIds?.single()
+                val dependencies = listOfNotNull(metadataAt, revisions[closing], frame.sequence - 1, frame.sequence)
+                    .filter { it > 0 }.distinct().sorted()
+                results.add(AnalysisOutcome(frame.sequence, assignment, evaluation.subject, dependencies, evaluation.candidates))
+            }
+        }
         return results
     }
 }

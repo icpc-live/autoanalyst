@@ -69,6 +69,51 @@ class RulesTest {
     }
 
     @Test
+    fun allTeamsMilestoneSurvivesResumeAndRestoresTheSameIdentityAfterRejudgement() {
+        val type = "AllTeamsSolvedOneProblem"
+        val second = contest.problems.single().copy(id = "second", label = "B", ordinal = 1)
+        val two = contest.copy(problems = contest.problems + second)
+        val first = ac.copy(contestTimeMs = 60000, testedTimeMs = 120000)
+        val failed = rival.copy(contestTimeMs = 180000, testedTimeMs = 240000, result = wa.result)
+        val solve = rival.copy(id = "final", problemId = second.id, contestTimeMs = 300000, testedTimeMs = 360000)
+        val reversal = solve.copy(result = wa.result, testedTimeMs = 420000)
+        val restored = solve.copy(testedTimeMs = 480000)
+        val inputs = arrayOf(two, first, failed, solve, reversal, restored, restored)
+        val results = evaluate(type, *inputs)
+        assertEquals(listOf(1L, 4L, 5L, 6L), results.map { it.sequence })
+        assertTrue(results.all { it.subject == "contest" })
+        assertTrue(results[2].candidates.isEmpty())
+        val messages = results.flatMap { it.candidates }
+        assertEquals(listOf(360000L, 480000L), messages.map { it.contestTimeMs })
+        assertTrue(messages.all { it.logicalKey == "contest" && it.submissionIds == listOf("final") })
+        assertEquals("All teams have solved at least one problem", messages.first().message)
+        assertEquals(results.drop(2), evaluate(type, *inputs, committedThrough = 4))
+    }
+
+    @Test
+    fun problemCoverageUsesVisibleProblemsAndTheSameClosingRunOnReorderedReplay() {
+        val type = "AllProblemsSolved"
+        val extra = contest.problems.single().copy(id = "second", label = "B", ordinal = 1)
+        val two = contest.copy(problems = contest.problems + extra)
+        val first = ac.copy(contestTimeMs = 60000, testedTimeMs = 120000)
+        val second = rival.copy(problemId = extra.id)
+        val simple = evaluate(type, contest, first, rival).flatMap { it.candidates }.single()
+        assertEquals(120000L, simple.contestTimeMs)
+        assertEquals("All problems have now been solved", simple.message)
+        assertEquals(CommentaryPriority.BREAKING, simple.priority)
+        val closing = evaluate(type, two, first, second).last().candidates.single()
+        assertEquals(listOf(second.id), closing.submissionIds)
+        assertEquals(closing, evaluate(type, two, second, first).last().candidates.single())
+        val hidden = two.copy(problems = listOf(two.problems.first(), extra.copy(isHidden = true)))
+        val changes = evaluate(type, two, first, hidden, two)
+        assertEquals(simple, changes[1].candidates.single())
+        assertTrue(changes.last().candidates.isEmpty())
+        assertTrue(evaluate(type, two, first, second.copy(isHidden = true)).flatMap { it.candidates }.isEmpty())
+        val single = contest.copy(teams = contest.teams.map { it.copy(isHidden = it.id == "rival") })
+        assertEquals(1, evaluate("AllTeamsSolvedOneProblem", single, first).flatMap { it.candidates }.size)
+    }
+
+    @Test
     fun rejudgementReevaluatesBothFirstSolveSubjectsAndRestoresStableKeys() {
         val results = evaluate("ProblemFirstSolved", contest, ac, ac, rival, wa, ac)
         assertEquals(listOf(2L, 4L, 5L, 5L, 6L, 6L), results.map { it.sequence })

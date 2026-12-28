@@ -197,6 +197,8 @@ The [example worker](examples/config/workers/main.yaml) runs three ICPC rules al
 | Rule | When it runs | Settings |
 |---|---|---|
 | `ContestStatusTransitions` | Contest starts, enters a frozen running phase or finishes | None |
+| `AllProblemsSolved` | Every visible problem has a solve | None |
+| `AllTeamsSolvedOneProblem` | Every visible team has a solve | None |
 | `ProblemFirstSolved` | A submission is judged or its first-solve status changes | None |
 | `RankingChange` | A verdict changes whether the team has solved the problem | `breakingPrioRanks` defaults to 5 and `normalPrioRanks` to 10 |
 | `RankPredictor` | A new submission arrives pending | `rankThreshold` defaults to 10. `freezeRankThreshold` defaults to the same value and is 25 in the example |
