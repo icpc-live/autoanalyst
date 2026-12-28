@@ -102,7 +102,12 @@ private fun Run.firstSolve(): Boolean {
 internal object ProblemFirstSolved : Rule {
     override fun evaluate(change: RunChange): Evaluation? = with(change) {
         val wasFirst = previous?.firstSolve() == true
-        if (!run.firstSolve()) return if (wasFirst) empty() else null
+        if (!run.firstSolve()) {
+            // A fresh replay may start directly at a corrected verdict. Even
+            // without a prior AC in this generation it covers this subject.
+            val judged = trigger && !run.isHidden && run.result is Result.Icpc
+            return if (wasFirst || judged) empty() else null
+        }
         if (wasFirst && previous.teamId == run.teamId && previous.problemId == run.problemId &&
             previous.contestTimeMs == run.contestTimeMs && previous.testedTimeMs == run.testedTimeMs
         ) {

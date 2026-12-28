@@ -45,16 +45,16 @@ class RulesTest {
     @Test
     fun rejudgementReevaluatesBothFirstSolveSubjectsAndRestoresStableKeys() {
         val results = evaluate("ProblemFirstSolved", contest, ac, ac, rival, wa, ac)
-        assertEquals(listOf(2L, 5L, 5L, 6L, 6L), results.map { it.sequence })
+        assertEquals(listOf(2L, 4L, 5L, 5L, 6L, 6L), results.map { it.sequence })
         assertEquals(listOf("submission:s-001", "submission:other", "submission:s-001"), results.flatMap { it.candidates }.map { it.logicalKey })
-        assertEquals(listOf("submission:s-001", "submission:other"), results.filter { it.candidates.isEmpty() }.map { it.subject })
+        assertEquals(listOf("submission:other", "submission:s-001", "submission:other"), results.filter { it.candidates.isEmpty() }.map { it.subject })
         assertEquals(results.first().candidates, results.last().candidates)
         val promoted = results.single { it.sequence == 5L && it.subject == "submission:other" }
         assertEquals(listOf(1L, 4L, 5L), promoted.dependencies)
         assertEquals(rival.contestTimeMs, promoted.candidates.single().contestTimeMs)
         assertEquals(results, evaluate("ProblemFirstSolved", contest, ac, ac, rival, wa, ac))
         val resumed = evaluate("ProblemFirstSolved", contest, ac, ac, rival, wa, ac, committedThrough = 4)
-        assertEquals(results.drop(1), resumed)
+        assertEquals(results.drop(2), resumed)
     }
 
     @Test

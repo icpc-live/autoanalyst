@@ -15,8 +15,8 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
 
     // Collapse the entire prefix before creating any visible identities. A
     // lagging worker can finish after activation, even after newer live results.
-    fun boundary(rules: List<RuleAssignment>) {
-        if (rules.isEmpty()) return
+    fun boundary(rules: List<RuleAssignment>, replacement: Boolean = false) {
+        if (rules.isEmpty() && !replacement) return
         journal.lock()
         val final = rules.flatMap { rule ->
             handle.createQuery(
@@ -33,6 +33,19 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
                 .map { row, _ -> Json.decodeFromString<AnalysisOutcome>(row.getString(1)) }.list()
         }
         final.sortedWith(compareBy(AnalysisOutcome::sequence, { it.rule.ruleId }, AnalysisOutcome::subject)).forEach(::apply)
+        if (replacement) {
+            // Explicit negatives were withdrawn by apply. Remaining automatic
+            // items without confirming evidence may depend on a lost observation
+            // or an optional worker that has not yet crossed this boundary.
+            val confirmed = final.flatMapTo(hashSetOf()) { result ->
+                result.candidates.map { result.rule.ruleId to it.logicalKey }
+            }
+            for (item in journal.list(includeRetracted = false)) {
+                if (item.ruleId != null && (item.ruleId to item.logicalKey) !in confirmed) {
+                    journal.revise(item, item.content, null, unverified = true)
+                }
+            }
+        }
     }
 
     fun live(result: AnalysisOutcome) {

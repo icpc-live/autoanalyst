@@ -140,6 +140,41 @@ class CommentaryStoreTest {
     }
 
     @Test
+    fun missingScopeStaysUnverifiedUntilALateWorkerSuppliesEvidence() = runBlocking {
+        val input = normalize(referenceSource(directory).replay())
+        TestDatabase().open().use { database ->
+            val generations = GenerationStore(database, contest)
+            val initial = generations.stage(input)
+            val workers = WorkerStore(database, contest, emptyList())
+            val session = workers.register(owner).sessionId
+            val analysis = AnalysisStore(database, contest)
+            val notes = CommentaryStore(database, contest)
+            val original = analysis.submit(initial.id, write(session, 3, "solve", first))
+            analysis.complete(initial.id, "main", checkpoint(session, 1, 5, original))
+            database.activate(contest, initial)
+            val confirmed = notes.list().single()
+            val human = notes.write(null, note)
+            val omitted = generations.stage(input.take(2))
+            analysis.complete(omitted.id, "main", checkpoint(session, 1, 2))
+            database.activate(contest, omitted)
+            val uncertain = notes.get(confirmed.id)
+            assertTrue(uncertain.unverified)
+            assertEquals(confirmed.content, uncertain.content)
+            assertEquals(human, notes.get(human.id))
+            val restored = generations.stage(input)
+            val delayed = analysis.submit(restored.id, write(session, 3, "solve", first))
+            database.activate(contest, restored)
+            assertEquals(uncertain, notes.get(confirmed.id))
+            repeat(2) { analysis.complete(restored.id, "main", checkpoint(session, 1, 5, delayed)) }
+            val current = notes.get(confirmed.id)
+            assertFalse(current.unverified)
+            assertEquals(confirmed.enteredFeedAt, current.enteredFeedAt)
+            assertEquals(listOf(false, true, false), notes.history(confirmed.id).map { it.unverified })
+            assertEquals(listOf(1L, 2L), database.positions())
+        }
+    }
+
+    @Test
     fun optionalWorkerClosesGapWithoutOverwritingLiveOrPublishingTemporaryClaims() = runBlocking {
         val events = normalize(referenceSource(directory).replay())
         TestDatabase().open().use { database ->

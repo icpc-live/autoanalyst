@@ -23,12 +23,13 @@ private fun ResultSet.commentary() = Commentary(
     getString("logical_key"),
     getString("author"),
     Json.decodeFromString<CommentaryContent>(getString("content")),
+    getBoolean("unverified"),
 )
 
 private const val CURRENT = """
     SELECT c.*, r.* FROM commentary c
     JOIN LATERAL (
-        SELECT revision, recorded_at, author, content FROM commentary_revision
+        SELECT revision, recorded_at, author, content, unverified FROM commentary_revision
         WHERE contest_id = c.contest_id AND commentary_id = c.id ORDER BY revision DESC LIMIT 1
     ) r ON true WHERE c.contest_id = :contest
 """
@@ -84,14 +85,14 @@ internal class CommentaryJournal(private val handle: Handle, private val contest
         return append(id, 1, content, author, true)
     }
 
-    fun revise(old: Commentary, content: CommentaryContent, author: String?): Commentary {
-        if (content == old.content) return old
+    fun revise(old: Commentary, content: CommentaryContent, author: String?, unverified: Boolean = false): Commentary {
+        if (content == old.content && old.unverified == unverified) return old
         // Priority and the iCAT rendering belong only to the internal resource.
         val external = content.copy(priority = old.content.priority, analystMessage = old.content.analystMessage) != old.content
-        return append(old.id, old.revision + 1, content, author, external)
+        return append(old.id, old.revision + 1, content, author, external, unverified)
     }
 
-    private fun append(id: Long, revision: Long, content: CommentaryContent, author: String?, external: Boolean): Commentary {
+    private fun append(id: Long, revision: Long, content: CommentaryContent, author: String?, external: Boolean, unverified: Boolean = false): Commentary {
         val position = if (external) {
             query("UPDATE commentary_stream SET through_sequence = through_sequence + 1 WHERE contest_id = :contest RETURNING through_sequence")
                 .mapTo(Long::class.java).one()
@@ -100,11 +101,11 @@ internal class CommentaryJournal(private val handle: Handle, private val contest
         }
         handle.createUpdate(
             """
-            INSERT INTO commentary_revision(contest_id, commentary_id, revision, author, content, external_sequence, external_event)
-            VALUES (:contest, :id, :revision, :author, CAST(:content AS jsonb), :position, CAST(:event AS jsonb))
+            INSERT INTO commentary_revision(contest_id, commentary_id, revision, author, content, unverified, external_sequence, external_event)
+            VALUES (:contest, :id, :revision, :author, CAST(:content AS jsonb), :unverified, :position, CAST(:event AS jsonb))
             """.trimIndent(),
         ).bind("contest", contest).bind("id", id).bind("revision", revision).bind("author", author)
-            .bind("content", Json.encodeToString(content)).bind("position", position)
+            .bind("content", Json.encodeToString(content)).bind("unverified", unverified).bind("position", position)
             .bind("event", position?.let { externalEvent(id, content, view.state().contest.phase) }).execute()
         val item = get(id)
         // Staged revisions enter the activation snapshot exactly once.

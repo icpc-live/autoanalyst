@@ -140,7 +140,9 @@ CREATE TABLE public.commentary_revision (
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     author text,
     content jsonb NOT NULL,
+    unverified boolean NOT NULL DEFAULT false,
     external_sequence bigint CHECK (external_sequence > 0),
+    CHECK (NOT unverified OR external_sequence IS NULL),
     external_event jsonb,
     CHECK ((external_sequence IS NULL) = (external_event IS NULL)),
     CHECK (external_event IS NULL OR (

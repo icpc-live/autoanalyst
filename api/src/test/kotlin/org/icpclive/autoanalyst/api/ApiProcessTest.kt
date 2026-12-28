@@ -12,6 +12,7 @@ import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.AnalystNote
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.NoteWrite
@@ -320,6 +321,73 @@ class ApiProcessTest {
             process.destroy()
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         }
+    }
+
+    @Test
+    fun historicalReplayPreservesPredictionsPublishesMissedSolvesAndCorrectsOnce() {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val file = directory.resolve("contest.ndjson")
+        val lines = file.readText().trim().lines()
+        fun snapshot() = db.source.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                fun rows(sql: String) = statement.executeQuery(sql).use { results ->
+                    buildList { while (results.next()) add(results.getString(1)) }
+                }
+                listOf(
+                    rows("SELECT snapshot->'rows' FROM scoreboard s JOIN generation g ON g.id = s.generation_id WHERE g.state = 'active'"),
+                    rows("SELECT outcome FROM analysis_result r JOIN generation g ON g.id = r.generation_id WHERE g.state = 'active' ORDER BY sequence, rule_id, subject"),
+                    rows("SELECT to_jsonb(r) FROM commentary_revision r ORDER BY commentary_id, revision"),
+                )
+            }
+        }
+        fun reconstruct(input: List<String>): List<Commentary> {
+            file.writeText(input.joinToString("\n", postfix = "\n"))
+            var messages = emptyList<Commentary>()
+            val attempts = List(2) { attempt ->
+                val args = if (attempt == 0) emptyArray() else arrayOf("--rebuild-contest")
+                runApi("serve", *args) { process ->
+                    awaitStartup(process)
+                    AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                        runBlocking {
+                            withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                            messages = client.commentary("practice", includeRetracted = true)
+                        }
+                    }
+                    process.destroy()
+                    assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                }
+                snapshot()
+            }
+            assertEquals(attempts.first(), attempts.last())
+            return messages
+        }
+        val original = reconstruct(lines.take(11)).single()
+        assertEquals("RankPredictor", original.ruleId)
+        assertFalse(original.unverified)
+        // The later solve arrives first. The original pending state of 101
+        // disappears in preload and a duplicate 102 event is redelivered.
+        val reordered = lines.take(12) + lines.slice(14..15) + lines.slice(12..13) + lines[13] + lines.last()
+        val recovered = reconstruct(reordered)
+        val prediction = recovered.single { it.id == original.id }
+        assertTrue(prediction.unverified)
+        assertEquals(original.content, prediction.content)
+        assertEquals(original.enteredFeedAt, prediction.enteredFeedAt)
+        val solve = recovered.single { it.ruleId == "ProblemFirstSolved" }
+        assertEquals("submission:102", solve.logicalKey)
+        assertEquals(1, solve.revision)
+        val changed = lines.toMutableList()
+        changed[13] = changed[13].replace("\"AC\"", "\"WA\"")
+        val corrected = reconstruct(changed)
+        val withdrawn = corrected.single { it.id == solve.id }
+        assertTrue(withdrawn.content.retracted)
+        assertEquals(solve.enteredFeedAt, withdrawn.enteredFeedAt)
+        assertEquals(2, withdrawn.revision)
+        assertEquals("submission:103", corrected.single { it.ruleId == "ProblemFirstSolved" && !it.content.retracted }.logicalKey)
+        assertEquals(prediction, corrected.single { it.id == original.id })
     }
 
     @Test

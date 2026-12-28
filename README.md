@@ -188,7 +188,7 @@ The [example worker](examples/config/workers/main.yaml) runs three ICPC rules al
 
 | Rule | When it runs | Settings |
 |---|---|---|
-| `ProblemFirstSolved` | A submission gains or loses first-solve status | None |
+| `ProblemFirstSolved` | A submission is judged or its first-solve status changes | None |
 | `RankingChange` | A verdict changes whether the team has solved the problem | `breakingPrioRanks` defaults to 5 and `normalPrioRanks` to 10 |
 | `RankPredictor` | A new submission arrives pending | `rankThreshold` defaults to 10. `freezeRankThreshold` defaults to the same value and is 25 in the example |
 
@@ -272,7 +272,7 @@ curl -X PUT -H 'Content-Type: application/json' \
 curl "$base/commentary/$id/history"
 ```
 
-Send an explicit `"note":null` with a fresh request ID and the expected revision to withdraw the note. A later full replacement restores it under the same ID. The collection hides withdrawals unless `includeRetracted=true`. Individual reads and history retain them. Human writes cannot edit an automatic item.
+Send an explicit `"note":null` with a fresh request ID and the expected revision to withdraw the note. A later full replacement restores it under the same ID. The collection hides withdrawals unless `includeRetracted=true`. Individual reads and history retain them. Human writes cannot edit an automatic item. After a rebuild, an automatic item with `unverified: true` lacks confirming evidence in the new generation. It remains visible until its rule supplies a correction or withdrawal. Confirmation clears the flag without a broadcast update.
 
 The [commentary protocol](docs/autoanalyst-api-design.md#commentary-revisions-in-m32) describes how a visible change enters the durable external log.
 

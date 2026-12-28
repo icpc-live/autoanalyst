@@ -60,9 +60,9 @@ internal class Activation(
 
         // Retiring first locks out active-view writes, including notes. Any
         // in-flight note commits before we take the commentary journal lock.
-        handle.execute("UPDATE generation SET state = 'retired' WHERE contest_id = ? AND state = 'active'", contest)
+        val replaced = handle.execute("UPDATE generation SET state = 'retired' WHERE contest_id = ? AND state = 'active'", contest)
         handle.execute("INSERT INTO commentary_stream(contest_id) VALUES (?) ON CONFLICT DO NOTHING", contest)
-        Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules })
+        Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules }, replacement = replaced == 1)
 
         // through_sequence advances to the ingested head in this same commit.
         val active = handle.createQuery("UPDATE generation SET state = 'active' WHERE contest_id = :contest AND id = :id RETURNING *")

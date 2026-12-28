@@ -327,7 +327,7 @@ The [rule engine](../katalyzer/src/main/kotlin/org/icpclive/autoanalyst/katalyze
 
 | ICPC rule | Evaluation and identity |
 |---|---|
-| `ProblemFirstSolved` | Gaining first-solve status yields a [candidate](../api/src/test/resources/contracts/v1/first-solve.json) under `submission:{id}`. Losing it yields a successful empty outcome for the same subject. Restoration reuses the key. |
+| `ProblemFirstSolved` | Gaining first-solve status yields a [candidate](../api/src/test/resources/contracts/v1/first-solve.json) under `submission:{id}`. Losing it or observing a judged non-first submission yields a successful empty outcome. This covers a replay that starts with a corrected verdict. Restoration reuses the key. |
 | `RankingChange` | A new verdict that changes solved status yields a transition under `submission:{id}:solved` or `submission:{id}:lost`. A verdict without a transition yields an empty result on the submission. |
 | `RankPredictor` | Evaluate `submission:{id}` on its first observation only when pending. Use live-v3's optimistic row for that team and normal rows for rivals. Skip projections for multiple pending attempts on one problem. At or after freeze, use the team's actual rank for a submission notice. A later judgement leaves the prediction alone. |
 
@@ -361,6 +361,8 @@ Full startup and recovery apply the same analytical rules. Preserve original con
 | Missing historical context, unavailable input, disabled or lagging rule, failed job | Preserve the prior observation. Mark it unverified when its validity is uncertain. Silence alone cannot invalidate it. |
 
 Use the same evaluation machinery for new and historical inputs. There is no separate `validate()` method. Validity, reproducibility, priority, cost, newsworthiness and prior feed entry are independent. A rule upgrade can invalidate a result even if no upstream object changed.
+
+At replacement activation, collapse completed results by rule and subject. Apply explicit negatives and positive candidates before marking any remaining unconfirmed automatic messages `unverified: true`. This includes observations with missing historical context and results awaiting optional workers. A later confirmation clears the flag. These status changes create internal revisions and preserve the public message, ID, `enteredFeedAt` and external cursor. Human notes and withdrawn messages are outside this pass. Repeating the same reconstruction leaves revisions unchanged.
 
 - A rank prediction made while a submission was pending can remain a correct historical observation after a WA. A replay containing only the WA cannot reconstruct the original prediction. Use retained history where available.
 - For `SmallFixAfterAccepted`, reuse requires the same accepted submission, relevant preceding incorrect attempt, verdicts, source contents and compatible algorithm and settings. Check that the preceding attempt is still the correct one. An unchanged source URL alone proves nothing. Missing files defer evaluation. A completed analysis finding a large diff is a valuable negative result.

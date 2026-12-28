@@ -107,14 +107,16 @@ internal fun verifyRuleResults(db: TestDatabase, session: String) {
             }
         }
     }
-    val first = results.single { it.second.rule.ruleId == "ProblemFirstSolved" }
+    val solves = results.filter { it.second.rule.ruleId == "ProblemFirstSolved" }
+    assertEquals(listOf("submission:101", "submission:103"), solves.filter { it.second.candidates.isEmpty() }.map { it.second.subject })
+    val first = solves.single { it.second.candidates.isNotEmpty() }
     assertEquals(session, first.first)
     assertEquals(fixture("first-solve"), Json.encodeToJsonElement(first.second))
     val ranking = results.map { it.second }.filter { it.rule.ruleId == "RankingChange" }
     assertEquals(listOf(2L, 3L, 4L), ranking.map { it.sequence })
     assertTrue(ranking.first().candidates.isEmpty())
     assertEquals(listOf("102", "103"), ranking.flatMap { it.candidates }.flatMap { it.submissionIds })
-    assertEquals(4, results.size)
+    assertEquals(6, results.size)
 }
 
 internal suspend fun verifyAnalysisContract(client: AutoAnalystClient) {

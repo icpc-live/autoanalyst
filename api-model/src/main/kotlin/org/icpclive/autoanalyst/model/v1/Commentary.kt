@@ -38,4 +38,5 @@ data class Commentary(
     val logicalKey: String?,
     val author: String?,
     val content: CommentaryContent,
+    val unverified: Boolean = false,
 )
