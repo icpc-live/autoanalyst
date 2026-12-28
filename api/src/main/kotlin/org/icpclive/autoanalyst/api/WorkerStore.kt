@@ -91,7 +91,7 @@ internal class WorkerStore(private val database: Database, private val contestId
             }
         }
         if (replaced != null) close(handle, replaced)
-        handle.createQuery(
+        val registered = handle.createQuery(
             """
             INSERT INTO worker_session(contest_id, session_id, worker_id, registration)
             VALUES (:contest, :session, :worker, CAST(:registration AS jsonb)) RETURNING *
@@ -99,11 +99,11 @@ internal class WorkerStore(private val database: Database, private val contestId
         ).bind("contest", contestId).bind("session", UUID.randomUUID().toString())
             .bind("worker", request.workerId).bind("registration", Json.encodeToString(request))
             .map { row, _ -> row.session() }.one()
+        AnalysisJournal(handle, contestId).workersChanged()
+        registered
     }
 
-    private fun close(handle: Handle, session: String) {
-        handle.execute("UPDATE worker_session SET closed_at = clock_timestamp() WHERE contest_id = ? AND session_id = ? AND closed_at IS NULL", contestId, session)
-    }
+    private fun close(handle: Handle, session: String): Int = handle.execute("UPDATE worker_session SET closed_at = clock_timestamp() WHERE contest_id = ? AND session_id = ? AND closed_at IS NULL", contestId, session)
 
     suspend fun release(worker: String, session: String) = database.transaction { handle ->
         lockContest(handle)
@@ -111,7 +111,7 @@ internal class WorkerStore(private val database: Database, private val contestId
             "SELECT * FROM worker_session WHERE contest_id = :contest AND worker_id = :worker AND session_id = :session",
         ).bind("contest", contestId).bind("worker", worker).bind("session", session)
             .map { row, _ -> row.session() }.findOne().orElseThrow { WorkerConflict() }
-        close(handle, session)
+        if (close(handle, session) == 1) AnalysisJournal(handle, contestId).workersChanged()
         previous
     }
 
@@ -130,7 +130,7 @@ internal class WorkerStore(private val database: Database, private val contestId
         }
         // A delayed retry can report an older position in this generation.
         val progress = if (generation == null || generation == current.generationId) maxOf(current.receivedThrough, through) else through
-        handle.createQuery(
+        val updated = handle.createQuery(
             """
             UPDATE worker_session SET last_heartbeat_at = clock_timestamp(), generation_id = :generation, received_through = :progress
             WHERE contest_id = :contest AND session_id = :session RETURNING *
@@ -138,5 +138,9 @@ internal class WorkerStore(private val database: Database, private val contestId
         ).bind("contest", contestId).bind("session", request.sessionId)
             .bind("generation", generation ?: current.generationId).bind("progress", progress)
             .map { row, _ -> row.session() }.one()
+        if (updated.generationId != current.generationId || updated.receivedThrough != current.receivedThrough) {
+            AnalysisJournal(handle, contestId).workersChanged()
+        }
+        updated
     }
 }

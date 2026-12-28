@@ -108,9 +108,7 @@ internal class AnalysisStore(private val database: Database, private val contest
         if (session.scoreboard && handle.scoredThrough(contest, generation, session.sessionId) < range.throughSequence) {
             throw IncompleteWork()
         }
-        val catchingUp = current.state == GenerationState.ACTIVE && session.rules.isNotEmpty() &&
-            range.fromSequence <= current.boundarySequence &&
-            handle.progress(contest, generation, head, session).committedThrough < current.boundarySequence
+        val previous = if (current.state == GenerationState.ACTIVE) handle.progress(contest, generation, head, session) else null
         handle.createUpdate(
             """
             INSERT INTO worker_progress(contest_id, generation_id, worker_id, assignment, session_id, completed)
@@ -122,8 +120,11 @@ internal class AnalysisStore(private val database: Database, private val contest
             .bind("assignment", session.assignment()).bind("session", session.sessionId)
             .bind("start", range.fromSequence).bind("end", range.throughSequence).execute()
         val progress = handle.progress(contest, generation, head, session)
-        if (catchingUp && progress.committedThrough >= current.boundarySequence) {
-            Reconciliation(handle, contest, current).boundary(session.rules)
+        if (previous != null && previous != progress) {
+            if (previous.committedThrough < current.boundarySequence && progress.committedThrough >= current.boundarySequence) {
+                Reconciliation(handle, contest, current).boundary(session.rules)
+            }
+            AnalysisJournal(handle, contest).workersChanged()
         }
         progress
     }

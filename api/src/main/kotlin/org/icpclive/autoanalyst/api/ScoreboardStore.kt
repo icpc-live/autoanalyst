@@ -3,6 +3,7 @@ package org.icpclive.autoanalyst.api
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
+import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.ProblemScore
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
@@ -34,11 +35,11 @@ internal class ScoreboardStore(private val database: Database, private val conte
         val session = handle.currentSession(contest, request.workerId, request.sessionId)
         if (!session.scoreboard) throw WorkerConflict()
         // Serialize even the first insert against another delivery and generation retirement.
-        val head = handle.createQuery(
-            "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR UPDATE",
-        ).bind("contest", contest).bind("id", id).mapTo(Long::class.java).findOne().orElseThrow { ObsoleteGeneration() }
+        val generation = handle.createQuery(
+            "SELECT * FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR UPDATE",
+        ).bind("contest", contest).bind("id", id).map { row, _ -> row.generation() }.findOne().orElseThrow { ObsoleteGeneration() }
         val board = request.snapshot
-        if (board.generationId != id || board.throughSequence !in 1..head || board.revision !in 1..9007199254740991L) {
+        if (board.generationId != id || board.throughSequence !in 1..generation.throughSequence || board.revision !in 1..9007199254740991L) {
             throw InvalidScoreboard()
         }
         val receipt = ScoreboardReceipt(board.revision, board.throughSequence)
@@ -66,6 +67,7 @@ internal class ScoreboardStore(private val database: Database, private val conte
             """.trimIndent(),
         ).bind("contest", contest).bind("id", id).bind("session", session.sessionId)
             .bind("snapshot", Json.encodeToString(board)).execute()
+        if (generation.state == GenerationState.ACTIVE) AnalysisJournal(handle, contest).scoreboard(board)
         receipt
     }
 }

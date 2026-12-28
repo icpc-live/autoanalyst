@@ -542,6 +542,20 @@ Use one policy per resource type. Consumers receive only changes to visible stat
 
 Include sufficient scope to invalidate previously displayed data. A generation change must replace or invalidate all affected cached collections, including objects absent from the replacement. No raw submission files are embedded. A notification about a derived view does not guarantee that an old revision of the view remains retrievable.
 
+M3.3 defines the following [v1 frames](../api-model/src/main/kotlin/org/icpclive/autoanalyst/model/v1/AnalysisFrame.kt). Each durable frame has a contest-wide `sequence`. The API allocates it by updating the contest's `analysis_stream` row and inserts the JSON frame into `analysis_event` in the same transaction as the visible change. The counter lock lasts through commit. Rollback releases the position for reuse.
+
+| `type` | Meaning and client action |
+|---|---|
+| `generation-activated` | Clear the previous generation's cached collections. The following events populate the visible state, submissions and current commentary, including withdrawals. |
+| `state` | Replace the active contest state from `data`, including the generation, teams and problems. Refresh worker lag against the new input head. |
+| `contest-head` | Metadata is unchanged. Replace `generation` and refresh worker lag. |
+| `submission`, `submission-removed` | Replace the run from `data` or remove `submissionId`. Metadata changes can hide or reveal submissions. |
+| `commentary` | Replace by `data.id`. Apply internal priority edits, corrections, retractions and restorations in revision order. |
+| `scoreboard` | Invalidate the scoreboard. The frame identifies the generation, revision and worker input position covered by the snapshot. |
+| `workers` | Refresh the worker directory after a session, received position or checkpoint changes. Check heartbeat freshness through the directory. Timestamp-only heartbeats generate no events. |
+
+The initial activation transaction records the visible snapshot after reconciliation. Subsequent input batches record the final visible changes to each affected run. Fetch submission history separately for intermediate revisions. Activity and mapping events follow when Code Analyzer is integrated.
+
 ### Connecting and reconnecting
 
 Initial synchronization and reconnection use the same NDJSON procedure. Use `GET /analysis-feed` from sequence zero for a new client or `GET /analysis-feed?after=18422` for a client retaining the corresponding applied state.
@@ -552,11 +566,13 @@ Initial synchronization and reconnection use the same NDJSON procedure. Use `GET
 4. Use the same state handlers during replay and live operation. Suppress historical notification sounds and pop-ups. Coalesce repeated invalidations and fetch each needed current resource after synchronization. Recheck revisions to prevent a delayed fetch from overwriting a more recent update.
 
 ```jsonl
-{"sequence":18423,"type":"scoreboard","operation":"invalidate","revision":127}
-{"sequence":18424,"type":"activity","operation":"invalidate","teamIds":["42"],"problemIds":["apples","bridges"],"from":"0:35:00"}
+{"sequence":18423,"type":"scoreboard","operation":"invalidate","generation":17,"revision":127,"throughSequence":956}
+{"sequence":18424,"type":"workers","operation":"invalidate"}
 {"type":"sync-complete","throughSequence":18424}
-{"sequence":18425,"type":"generation-activated","previousGeneration":17,"generation":18}
+{"sequence":18425,"type":"generation-activated","generation":18}
 ```
+
+The server reads bounded pages and releases the database connection before writing to the socket. It sends a blank line after ten idle seconds. The Kotlin client checks consecutive positions and the replay marker. On unexpected EOF or a gap, the consumer reconnects explicitly from its last applied sequence. A gap in stored history terminates delivery and requires investigation.
 
 The cursor remains valid across ordinary API restarts and generation replacements. A client that loses its local state must replay from zero. Retain the complete log by default. Never silently skip missing history. The [recovery runbook](generation-recovery.md#5-protect-feed-continuity) covers exceptional loss of feed continuity.
 

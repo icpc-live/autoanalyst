@@ -1,15 +1,20 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisFrame
+import org.icpclive.autoanalyst.model.v1.AnalystNote
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
@@ -318,6 +323,83 @@ class ApiProcessTest {
     }
 
     @Test
+    fun analysisFeedReplaysThenFollowsAndResumesAcrossApiRestart() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val path = "/api/v1/contests/practice/analysis-feed"
+        val note = NoteWrite("first-note", "Ada", AnalystNote("Watch #t2 on #pA", 435000))
+        var through = 0L
+        lateinit var live: AnalysisFrame.Revision
+        runApi("serve") { process ->
+            awaitStartup(process)
+            assertEquals(503, status(internal, path))
+            assertEquals(404, status(external, path))
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                    awaitCondition { client.workers("practice").sessions.isEmpty() }
+                    val replay = mutableListOf<AnalysisFrame.Event>()
+                    live = withTimeout(10_000) {
+                        client.analysisFeed("practice").first { frame ->
+                            when (frame) {
+                                is AnalysisFrame.SyncComplete -> {
+                                    assertEquals(0, through)
+                                    through = frame.throughSequence
+                                    assertEquals((1L..through).toList(), replay.map { it.sequence })
+                                    client.createNote("practice", note)
+                                    false
+                                }
+
+                                is AnalysisFrame.Event -> if (through == 0L) {
+                                    replay.add(frame)
+                                    false
+                                } else {
+                                    true
+                                }
+                            }
+                        } as AnalysisFrame.Revision
+                    }
+                    assertEquals(AnalysisFrame.Activated(1, 1), replay.first())
+                    assertEquals(client.contestState("practice"), replay.filterIsInstance<AnalysisFrame.State>().single().data)
+                    assertEquals(client.submissions("practice"), replay.filterIsInstance<AnalysisFrame.Submission>().map { it.data })
+                    assertEquals(3, replay.filterIsInstance<AnalysisFrame.Revision>().size)
+                    assertEquals(1, replay.filterIsInstance<AnalysisFrame.Standings>().single().revision)
+                    assertTrue(replay.any { it is AnalysisFrame.Workers })
+                    assertEquals(through + 1, live.sequence)
+                    assertEquals(client.createNote("practice", note), live.data)
+                    assertEquals(AnalysisFrame.SyncComplete(live.sequence), client.analysisFeed("practice", live.sequence).first())
+                    assertEquals(404, assertFailsWith<ApiException> { client.analysisFeed("other").first() }.status)
+                    for (after in listOf("-1", "abc", "0&after=2", (live.sequence + 1).toString())) {
+                        assertEquals(400, status(internal, "$path?after=$after"))
+                    }
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        runApi("serve") { process ->
+            awaitStartup(process)
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    awaitCondition { status(internal, "/health/ready") == 200 }
+                    val received = mutableListOf<AnalysisFrame>()
+                    withTimeout(10_000) {
+                        client.analysisFeed("practice", through).first {
+                            received.add(it)
+                            it is AnalysisFrame.SyncComplete
+                        }
+                    }
+                    assertEquals(listOf<AnalysisFrame>(live, AnalysisFrame.SyncComplete(live.sequence)), received)
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun stagedReplaySurvivesRestartAndKeepsCursorsPrivate() {
         val (internal, external) = ports()
         configure(internal, external)
@@ -477,6 +559,14 @@ class ApiProcessTest {
                         assertEquals("AC", (update.result as Result.Icpc).verdict.shortName)
                         assertEquals(false, client.contestStatus("practice").synchronization?.requestFailed)
                         assertEquals(update, client.submissions("practice").single { it.id == "101" })
+                        val analysis = withTimeout(10_000) {
+                            client.analysisFeed("practice").takeWhile { it !is AnalysisFrame.SyncComplete }.toList()
+                        }
+                        val messages = analysis.filterIsInstance<AnalysisFrame.Revision>().map { it.data }
+                        assertEquals(revisions, messages.filter { it.id == displaced.id })
+                        assertTrue(solves.all { it in messages })
+                        assertEquals(update, analysis.filterIsInstance<AnalysisFrame.Submission>().single { it.data.id == "101" }.data)
+                        assertEquals(5, analysis.filterIsInstance<AnalysisFrame.Standings>().last().throughSequence)
                     }
                 }
             }

@@ -33,7 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-private fun fixture(name: String): JsonElement {
+internal fun fixture(name: String): JsonElement {
     val resource = requireNotNull(ContestStatus::class.java.getResource("/contracts/v1/$name.json"))
     return Json.parseToJsonElement(resource.readText())
 }
@@ -191,6 +191,13 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
+        val analysis = spec.at("paths", "/api/v1/contests/{contestId}/analysis-feed", "get")
+        assertEquals("followAnalysis", analysis.at("operationId").jsonPrimitive.content)
+        val lines = analysis.at("responses", "200", "content", "application/x-ndjson", "schema")
+        assertTrue("AnalysisFrame" in lines.toString(), lines.toString())
+        val frames = spec.at("components", "schemas", "AnalysisFrame")
+        assertTrue("sync-complete" in frames.toString(), frames.toString())
+        assertTrue("generation-activated" in frames.toString(), frames.toString())
         for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "scoreboard", "commentary", "commentary/{id}", "commentary/{id}/history")) {
             val responses = spec.at("paths", "/api/v1/contests/{contestId}/$path", "get", "responses")
             for (code in listOf("200", "404", "503")) {

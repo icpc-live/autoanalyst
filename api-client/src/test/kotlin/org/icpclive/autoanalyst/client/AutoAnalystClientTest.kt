@@ -2,10 +2,12 @@ package org.icpclive.autoanalyst.client
 
 import com.sun.net.httpserver.HttpServer
 import io.ktor.serialization.JsonConvertException
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -58,6 +60,25 @@ class AutoAnalystClientTest {
             assertFailsWith<IllegalStateException> { client.eventFeed("c", 1, after = 1).toList() }
             assertFailsWith<IllegalStateException> { client.eventFeed("c", 1).toList() }
             assertFailsWith<SerializationException> { client.eventFeed("c", 1).toList() }
+            assertEquals(bodies.size, requests.get())
+        }
+    }
+
+    @Test
+    fun analysisStreamChecksPositionsAndBoundaryAndLeavesReconnectToConsumer() {
+        val event = """{"type":"submission-removed","sequence":4,"submissionId":"123"}"""
+        val marker = """{"type":"sync-complete","throughSequence":4}"""
+        val bodies = listOf("\n$event\n\n$marker\n", event, "$event\n$event", marker, "$event\n$marker\n$marker", "{", "$event\n$marker")
+        val requests = AtomicInteger()
+        withServer({ 200 to bodies[requests.getAndIncrement()] }, "application/x-ndjson") { client ->
+            val stream = client.analysisFeed("c", after = 3)
+            assertEquals(listOf<AnalysisFrame>(AnalysisFrame.Removed(4, "123"), AnalysisFrame.SyncComplete(4)), stream.take(2).toList())
+            assertFailsWith<IllegalStateException> { client.analysisFeed("c", after = 2).toList() }
+            assertFailsWith<IllegalStateException> { stream.toList() }
+            assertFailsWith<IllegalStateException> { stream.toList() }
+            assertFailsWith<IllegalStateException> { stream.toList() }
+            assertFailsWith<SerializationException> { stream.toList() }
+            assertFailsWith<AnalysisFeedClosed> { stream.toList() }
             assertEquals(bodies.size, requests.get())
         }
     }

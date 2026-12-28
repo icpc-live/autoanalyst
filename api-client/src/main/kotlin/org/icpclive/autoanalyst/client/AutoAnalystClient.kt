@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Commentary
@@ -59,6 +60,8 @@ import java.io.IOException
 import java.util.zip.GZIPOutputStream
 
 class IncompleteFeed : IllegalStateException("Worker feed ended before synchronization")
+
+class AnalysisFeedClosed : IOException("Analysis stream ended unexpectedly")
 
 class ApiException(val status: Int, val error: ApiError?) : Exception("AutoAnalyst HTTP $status")
 
@@ -218,6 +221,41 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
                 emit(frame)
             }
             if (!complete) throw IncompleteFeed()
+        }
+    }
+
+    // One connection per collection. The consumer reconnects with the cursor
+    // it actually applied, which can be behind the last frame it received.
+    fun analysisFeed(contestId: String, after: Long = 0): Flow<AnalysisFrame> = flow {
+        http.prepareGet {
+            contestPath(contestId, "analysis-feed")
+            parameter("after", after)
+            timeout {
+                requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                socketTimeoutMillis = 30_000
+            }
+        }.execute { response ->
+            val channel = response.checked().bodyAsChannel()
+            check(response.contentType()?.match(ContentType("application", "x-ndjson")) == true)
+            var cursor = after
+            var synchronized = false
+            while (true) {
+                val line = channel.readLine() ?: throw AnalysisFeedClosed()
+                if (line.isBlank()) continue
+                val frame = Json.decodeFromString<AnalysisFrame>(line)
+                when (frame) {
+                    is AnalysisFrame.Event -> {
+                        check(frame.sequence == cursor + 1) { "Analysis feed sequence gap" }
+                        cursor = frame.sequence
+                    }
+
+                    is AnalysisFrame.SyncComplete -> {
+                        check(!synchronized && frame.throughSequence == cursor) { "Unexpected analysis feed boundary" }
+                        synchronized = true
+                    }
+                }
+                emit(frame)
+            }
         }
     }
 

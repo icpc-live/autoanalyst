@@ -1,6 +1,7 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.CommentaryContent
 import org.icpclive.autoanalyst.model.v1.NoteWrite
@@ -45,7 +46,7 @@ internal class CommentaryStore(database: Database, contest: String) {
 
 // All writers acquire this lock after the generation lock, including the
 // activation transaction. No event position can pass an uncommitted revision.
-internal class CommentaryJournal(private val handle: Handle, private val contest: String) {
+internal class CommentaryJournal(private val handle: Handle, private val contest: String, private val active: Boolean) {
     private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest)
 
     fun lock() {
@@ -104,7 +105,10 @@ internal class CommentaryJournal(private val handle: Handle, private val contest
             """.trimIndent(),
         ).bind("contest", contest).bind("id", id).bind("revision", revision).bind("author", author)
             .bind("content", Json.encodeToString(content)).bind("position", position).execute()
-        return get(id)
+        val item = get(id)
+        // Staged revisions enter the activation snapshot exactly once.
+        if (active) AnalysisJournal(handle, contest).record { AnalysisFrame.Revision(it, item) }
+        return item
     }
 
     fun write(view: ActiveContest.View, id: Long?, request: NoteWrite): Commentary {

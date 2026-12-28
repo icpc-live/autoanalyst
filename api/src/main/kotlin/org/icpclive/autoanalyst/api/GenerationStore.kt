@@ -68,6 +68,14 @@ internal class GenerationStore(private val database: Database, private val conte
     suspend fun append(generation: Generation, changes: List<Observation>): Generation {
         if (changes.isEmpty()) return generation
         return database.transaction { handle ->
+            // The ingestion coroutine can still hold a staged object when
+            // activation wins the race. Inspect the locked database row.
+            val current = handle.createQuery(
+                "SELECT * FROM generation WHERE contest_id = :contest AND id = :id FOR UPDATE",
+            ).bind("contest", contestId).bind("id", generation.id).map { row, _ -> row.generation() }.one()
+            val journal = AnalysisJournal(handle, contestId)
+            val ids = changes.mapNotNull { (it.data as? Run)?.id }.takeIf { it.size == changes.size }?.toSet()
+            val before = if (current.state == GenerationState.ACTIVE) journal.snapshot(current, ids) else null
             val updated = handle.createQuery(
                 """
                 UPDATE generation SET ingested_sequence = ingested_sequence + :size
@@ -79,6 +87,7 @@ internal class GenerationStore(private val database: Database, private val conte
                 .bind("head", generation.ingestedSequence).bind("hash", tuning.hash)
                 .map { row, _ -> row.generation() }.one()
             insert(handle, generation.id, generation.ingestedSequence, changes)
+            if (before != null) journal.changed(before, journal.snapshot(updated, ids))
             updated
         }
     }

@@ -3,13 +3,14 @@ package org.icpclive.autoanalyst.api
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.RuleAssignment
 import org.jdbi.v3.core.Handle
 
 // Only a successful evaluation can replace the candidates for its own subject.
 // Missing input and absent rules have no effect on existing observations.
 internal class Reconciliation(private val handle: Handle, private val contest: String, private val generation: Generation) {
-    private val journal = CommentaryJournal(handle, contest)
+    private val journal = CommentaryJournal(handle, contest, active = generation.state == GenerationState.ACTIVE)
     private val references by lazy { CommentaryReferences(ActiveContest.View(handle, contest, generation).state().contest) }
 
     // Collapse the entire prefix before creating any visible identities. A

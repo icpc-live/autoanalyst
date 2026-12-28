@@ -26,6 +26,7 @@ internal val unknownContest = ApiError("contest_not_found", "Contest not found")
 internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore, requiredWorkers: List<String>) {
     val endpoints = route("/api/v1/contests/{contestId}") {
         generationRoutes(contestId, store)
+        analysisRoute(contestId, store.progress, AnalysisFeed(database, contestId))
         activeRoutes(contestId, store.progress, ActiveContest(database, contestId))
         commentaryRoutes(contestId, store.progress, CommentaryStore(database, contestId))
         scoreboardRoutes(contestId, store, ScoreboardStore(database, contestId))

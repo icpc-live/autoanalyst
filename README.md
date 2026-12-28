@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. The internal API serves automatic commentary and supports analyst notes, revisions and retractions. Streaming delivery is still under development. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. The internal [analysis feed](#follow-the-analysis-feed) streams contest updates, automatic commentary, analyst notes, revisions and retractions. External CLICS delivery follows in M3.4. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M3.2.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M3.3.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -200,6 +200,20 @@ These internal routes return HTTP 503 until the contest is active. Submission hi
 The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-completion-in-m23) describes independent writes, retries and how to confirm inputs that need no output.
 
 Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
+
+## Follow the analysis feed
+
+After first activation, open the internal NDJSON stream. Leave it running and [write a note](#read-and-write-commentary) in another terminal to see the live update.
+
+```sh
+curl -N http://127.0.0.1:8100/api/v1/contests/practice/analysis-feed
+```
+
+Each nonblank line contains one [analysis frame](docs/autoanalyst-api-design.md#analysis-feed-payloads). Replay starts at sequence 1. A single `sync-complete` line marks the end of replay, then the connection stays open for live events. Ignore blank keepalives. A scoreboard or worker invalidation means the client should refresh the corresponding resource.
+
+To reconnect, pass the last sequence applied to your retained state. For example, after applying sequence 8, request `/analysis-feed?after=8`. The Kotlin client exposes the same stream as `client.analysisFeed("practice", after = 8)`. Collect a new flow after a disconnect. Start from zero if you lost the state. The analysis cursor is independent of the Katalyzer input sequence and the external commentary token.
+
+The API returns HTTP 503 while synchronizing or waiting for activation, 404 for an unknown contest and 400 for an invalid, repeated, negative or future cursor.
 
 ## Read and write commentary
 

@@ -29,16 +29,18 @@ internal class ActiveContest(private val database: Database, private val contest
     }
 
     class View(private val handle: Handle, private val contest: String, private val generation: Generation) {
-        fun commentary() = CommentaryJournal(handle, contest)
+        fun commentary() = CommentaryJournal(handle, contest, active = true)
 
         private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest).bind("id", generation.id)
 
-        fun state(): ContestState {
+        private val current by lazy {
             val metadata = query(
                 "SELECT payload FROM generation_state WHERE contest_id = :contest AND generation_id = :id AND submission_id IS NULL",
             ).map { row, _ -> Json.decodeFromString<ContestUpdate>(row.getString(1)) as ContestMetadata }.one()
-            return ContestState(generation, metadata.visible())
+            ContestState(generation, metadata.visible())
         }
+
+        fun state() = current
 
         fun scoreboard(): Scoreboard = query(
             "SELECT snapshot FROM scoreboard WHERE contest_id = :contest AND generation_id = :id",
@@ -51,13 +53,18 @@ internal class ActiveContest(private val database: Database, private val contest
             return { !it.isHidden && it.teamId in teams && it.problemId in problems }
         }
 
-        fun submissions(): List<Run> = query(
-            """
-            SELECT payload FROM generation_state
-            WHERE contest_id = :contest AND generation_id = :id AND submission_id IS NOT NULL
-            ORDER BY contest_time_ms, submission_id
-            """.trimIndent(),
-        ).map { row, _ -> Json.decodeFromString<ContestUpdate>(row.getString(1)) as Run }.list().filter(visibleRun())
+        fun submissions(ids: Set<String>? = null): List<Run> {
+            val filter = if (ids == null) "submission_id IS NOT NULL" else "submission_id IN (<ids>)"
+            val runs = query(
+                """
+                SELECT payload FROM generation_state
+                WHERE contest_id = :contest AND generation_id = :id AND $filter
+                ORDER BY contest_time_ms, submission_id
+                """.trimIndent(),
+            )
+            if (ids != null) runs.bindList("ids", ids)
+            return runs.map { row, _ -> Json.decodeFromString<ContestUpdate>(row.getString(1)) as Run }.list().filter(visibleRun())
+        }
 
         fun history(id: String): List<SubmissionRevision> {
             val revisions = query(

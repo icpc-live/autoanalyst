@@ -64,7 +64,9 @@ internal class Activation(
         Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules })
 
         // through_sequence advances to the ingested head in this same commit.
-        handle.createQuery("UPDATE generation SET state = 'active' WHERE contest_id = :contest AND id = :id RETURNING *")
+        val active = handle.createQuery("UPDATE generation SET state = 'active' WHERE contest_id = :contest AND id = :id RETURNING *")
             .bind("contest", contest).bind("id", generation.id).map { row, _ -> row.generation() }.one()
+        AnalysisJournal(handle, contest).activate(active)
+        active
     }
 }

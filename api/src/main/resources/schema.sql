@@ -160,3 +160,19 @@ CREATE TABLE public.note_request (
 
 CREATE INDEX analysis_subject ON public.analysis_result
     (contest_id, generation_id, rule_id, rule_version, config_hash, subject, sequence DESC);
+
+-- Allocate positions on the contest stream row inside the resource transaction.
+-- The row lock lasts until commit, including when a batch rolls back.
+CREATE TABLE public.analysis_stream (
+    contest_id text PRIMARY KEY REFERENCES public.contest,
+    through_sequence bigint NOT NULL DEFAULT 0 CHECK (through_sequence BETWEEN 0 AND 9007199254740991)
+);
+
+CREATE TABLE public.analysis_event (
+    contest_id text NOT NULL REFERENCES public.analysis_stream,
+    sequence bigint NOT NULL CHECK (sequence > 0),
+    payload jsonb NOT NULL,
+    PRIMARY KEY (contest_id, sequence),
+    CHECK (payload ? 'sequence' AND (payload->>'sequence')::bigint = sequence),
+    CHECK (payload ? 'type' AND payload->>'type' <> 'sync-complete')
+);
