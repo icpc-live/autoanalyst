@@ -197,3 +197,15 @@ CREATE TABLE public.edit_batch (
     payload jsonb NOT NULL,
     PRIMARY KEY (contest_id, source, batch_id)
 );
+
+CREATE INDEX batch_files ON public.edit_batch USING gin ((payload -> 'edits') jsonb_path_ops);
+
+CREATE TABLE public.file_mapping (
+    contest_id text NOT NULL REFERENCES public.contest,
+    request_id text NOT NULL,
+    revision bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    decision jsonb NOT NULL,
+    PRIMARY KEY (contest_id, request_id),
+    UNIQUE (contest_id, revision)
+);

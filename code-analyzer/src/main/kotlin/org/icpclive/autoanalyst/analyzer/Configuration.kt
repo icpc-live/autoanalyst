@@ -15,6 +15,9 @@ internal data class Settings(
     val repository: Path,
     val extensions: Map<String, String>,
     val interval: Duration = Duration.ofSeconds(15),
+    val keywords: Map<String, List<String>> = emptyMap(),
+    val decorations: List<String> = emptyList(),
+    val teamDecorations: Map<String, List<String>> = emptyMap(),
     val cds: Cds? = null,
     val simulationRate: Double = 1.0,
     val localDirectory: Path? = null,
@@ -27,6 +30,7 @@ internal fun configuration(root: Path): Configuration {
     val config = readYaml<Settings>(file)
     if (!config.source.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")) || config.interval.toMillis() < 1) throw ConfigError("Invalid source or interval")
     if (config.extensions.isEmpty() || config.extensions.any { (ext, id) -> ext.isBlank() || ext != ext.lowercase() || id.isBlank() }) throw ConfigError("Invalid language extensions")
+    if ((config.keywords.values.flatten() + config.decorations + config.teamDecorations.values.flatten()).any(String::isBlank)) throw ConfigError("Empty keyword or decoration")
     val repo = file.resolveSibling(config.repository).normalize()
     if (config.simulationRate <= 0 || !config.simulationRate.isFinite()) throw ConfigError("Invalid simulation rate")
     val local = config.localDirectory?.let { file.resolveSibling(it).normalize() }

@@ -1,3 +1,4 @@
+import { Files } from "./Files";
 import { Workspace } from "./Workspace";
 import { Reading } from "./Reading";
 import { Timeline } from "./Timeline";
@@ -113,6 +114,7 @@ export function Contest() {
             ))}
             <NavLink to={root + "timeline"}>Timeline</NavLink>
             <NavLink to={root + "activity"}>Activity</NavLink>
+            <NavLink to={root + "files"}>Files</NavLink>
             <NavLink to={root + "status"}>Status</NavLink>
           </nav>
           <span
@@ -157,6 +159,7 @@ export function Contest() {
         <main>
           <Reading>
             <Routes>
+              <Route path="files" element={<Files />} />
               <Route index element={<Workspace key={id} />} />
               <Route path="timeline" element={<Timeline />} />
               <Route path="activity" element={<Timeline edits />} />

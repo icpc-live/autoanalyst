@@ -17,6 +17,8 @@ import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.EditBatch
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
+import org.icpclive.autoanalyst.model.v1.MappingAction
+import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
@@ -621,6 +623,60 @@ class ApiProcessTest {
                             test.destroyForcibly().waitFor()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun mappingsAndEditsSurviveStagedReplacement() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        val batch = Json.decodeFromString<EditBatch>(requireNotNull(javaClass.getResource("/contracts/v1/edit-batch.json")).readText())
+        val contest = "practice"
+        runApi("serve") { process ->
+            awaitStartup(process)
+            runBlocking { withMain { awaitCondition { status(internal, "/health/ready") == 200 } } }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        runApi("serve", "--rebuild-contest") { process ->
+            awaitStartup(process)
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    assertTrue(client.contestStatus(contest).stagedGeneration != null)
+                    val old = client.timeline(contest).generationId
+                    client.submitEdits(contest, "new", batch)
+                    val ignore = MappingWrite("2", "A.cpp", MappingAction.IGNORE, author = "Ada", fromMs = 300000, untilMs = 400000)
+                    val infer = MappingWrite("2", "A.cpp", MappingAction.INFER, method = "filename", algorithmVersion = "v1", configHash = "config1", evidence = listOf("A.cpp"))
+                    val revision = client.mapFile(contest, "ignore", ignore)
+                    assertEquals(revision, client.mapFile(contest, "ignore", ignore))
+                    assertEquals(409, assertFailsWith<ApiException> { client.mapFile(contest, "ignore", infer) }.status)
+                    assertEquals(400, assertFailsWith<ApiException> { client.mapFile(contest, "invalid", ignore.copy(untilMs = 300000)) }.status)
+                    client.mapFile(contest, "unknown", infer)
+                    suspend fun file(at: Long? = null) = client.files(contest, "2", at).files.single()
+                    assertTrue(file().attribution.ignored)
+                    assertFalse(file(400000).attribution.ignored)
+                    assertNull(file(299999).attribution.problemId)
+                    client.mapFile(contest, "update", infer.copy(problemId = "bridges"))
+                    assertTrue(file().attribution.ignored)
+                    assertEquals("bridges", file().attribution.inferredProblemId)
+                    withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                    assertTrue(client.timeline(contest).generationId > old)
+                    assertTrue(client.timeline(contest, problemId = "bridges").items.none { it.observation != null })
+                    assertTrue(file().attribution.ignored)
+                    client.mapFile(contest, "clear", ignore.copy(action = MappingAction.CLEAR))
+                    assertEquals(1, client.timeline(contest, problemId = "bridges").items.count { it.observation != null })
+                    client.mapFile(contest, "assign", ignore.copy(action = MappingAction.ASSIGN, problemId = "bridges"))
+                    client.mapFile(contest, "newer", infer.copy(algorithmVersion = "v2"))
+                    assertEquals("bridges", file().attribution.problemId)
+                    assertEquals(3, file().overrides.size)
+                    assertEquals(3, file().inferences.size)
+                    client.mapFile(contest, "clear2", ignore.copy(action = MappingAction.CLEAR))
+                    assertNull(file().attribution.problemId)
+                    assertEquals(7, client.analysisFeed(contest).takeWhile { it !is AnalysisFrame.SyncComplete }.toList().count { it is AnalysisFrame.Mapping })
                 }
             }
         }

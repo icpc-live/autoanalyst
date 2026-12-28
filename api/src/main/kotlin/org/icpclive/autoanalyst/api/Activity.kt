@@ -6,6 +6,7 @@ import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.EditBatch
 import org.icpclive.autoanalyst.model.v1.EditReceipt
 import org.icpclive.autoanalyst.model.v1.Invalidation
+import org.icpclive.autoanalyst.model.v1.MappingRevision
 import org.icpclive.autoanalyst.model.v1.Observation
 import org.icpclive.autoanalyst.model.v1.Phase
 import org.icpclive.autoanalyst.model.v1.Run
@@ -57,8 +58,8 @@ internal data class TimelineFilter(val teamId: String?, val problemId: String?, 
     fun matches(team: String, problem: String?) = (teamId == null || teamId == team) && (problemId == null || problemId == problem)
 }
 
-internal fun ActiveContest.View.timeline(filter: TimelineFilter): Timeline {
-    val (generation, metadata) = state()
+internal fun ActiveContest.View.observations(filter: TimelineFilter, decisions: Map<Pair<String, String>, List<MappingRevision>> = mappings()): List<TimelineItem> {
+    val metadata = state().contest
     val items = mutableListOf<TimelineItem>()
     val start = when (val phase = metadata.phase) {
         is Phase.Before -> phase.scheduledStartAt
@@ -74,12 +75,23 @@ internal fun ActiveContest.View.timeline(filter: TimelineFilter): Timeline {
                 Triple(row.getString(1), Json.decodeFromString<EditBatch>(row.getString(2)), Instant.fromEpochMilliseconds(row.getTimestamp(3).time))
             }.forEach { (id, batch, recorded) ->
                 batch.edits.forEachIndexed { index, edit ->
-                    if (edit.teamId in teams && (edit.inferredProblemId == null || edit.inferredProblemId in problems) && filter.matches(edit.teamId, edit.inferredProblemId)) {
-                        items.add(TimelineItem("edit:${batch.source}:$id:$index", (edit.modifiedAt - start).inWholeMilliseconds, recorded, observation = Observation(batch.source, id, edit, batch.gitTag)))
+                    if (edit.teamId !in teams) return@forEachIndexed
+                    val time = (edit.modifiedAt - start).inWholeMilliseconds
+                    if (time !in filter.from until filter.until) return@forEachIndexed
+                    val attribution = decisions[edit.teamId to edit.path].orEmpty().resolve(edit, time)
+                    if (attribution.problemId != null && attribution.problemId !in problems) return@forEachIndexed
+                    if (filter.matches(edit.teamId, attribution.problemId)) {
+                        items.add(TimelineItem("edit:${batch.source}:$id:$index", time, recorded, observation = Observation(batch.source, id, edit, batch.gitTag, attribution)))
                     }
                 }
             }
     }
+    return items
+}
+
+internal fun ActiveContest.View.timeline(filter: TimelineFilter): Timeline {
+    val generation = state().generation
+    val items = observations(filter).toMutableList()
     val visible = visibleRun()
     val current = submissions().map { it.id }.toSet()
     handle.createQuery(

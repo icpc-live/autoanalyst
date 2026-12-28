@@ -54,6 +54,10 @@ sealed interface AnalysisFrame {
     data class Edits(override val sequence: Long, val batch: EditReceipt, val operation: Invalidation) : Event
 
     @Serializable
+    @SerialName("file-mapping")
+    data class Mapping(override val sequence: Long, val teamId: String, val path: String, val operation: Invalidation) : Event
+
+    @Serializable
     @SerialName("workers")
     data class Workers(override val sequence: Long, val operation: Invalidation) : Event
 }

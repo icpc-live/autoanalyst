@@ -15,3 +15,8 @@ extensions:
   java: java
   kt: kotlin
   py: python3
+keywords:
+  bridges: [bridge, bridges]
+decorations: [solution]
+teamDecorations:
+  "2": [foxes]

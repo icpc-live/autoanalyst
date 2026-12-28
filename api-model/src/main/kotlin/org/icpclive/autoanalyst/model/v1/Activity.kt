@@ -26,7 +26,7 @@ data class EditBatch(val source: String, val capturedAt: Instant, val edits: Lis
 data class EditReceipt(val source: String, val batchId: String, val count: Int)
 
 @Serializable
-data class Observation(val source: String, val batchId: String, val edit: Edit, val gitTag: String? = null)
+data class Observation(val source: String, val batchId: String, val edit: Edit, val gitTag: String? = null, val attribution: Attribution? = null)
 
 @Serializable
 data class TimelineItem(

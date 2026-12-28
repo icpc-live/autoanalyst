@@ -45,6 +45,7 @@ export function Events({ items }: { items: Model["TimelineItem"][] }) {
   if (!items.length) return <p>No matching activity</p>;
   return items.map((item) => {
     const edit = item.observation?.edit;
+    const problem = item.observation?.attribution?.problemId;
     const run = item.submission?.submission;
     if (item.commentary) return <Entry key={item.id} item={item.commentary} />;
     return (
@@ -53,8 +54,18 @@ export function Events({ items }: { items: Model["TimelineItem"][] }) {
         {edit && (
           <>
             <Team id={edit.teamId} />
-            {edit.inferredProblemId && <Problem id={edit.inferredProblemId} />}
-            <code>{edit.path}</code>
+            {problem && <Problem id={problem} />}
+            {item.observation?.attribution?.ignored && "Ignored"}
+            <Link
+              to={
+                root +
+                "files?" +
+                new URLSearchParams({ teamId: edit.teamId, path: edit.path })
+              }
+            >
+              <code>{edit.path}</code>
+            </Link>
+            {edit.deleted ? "Deleted" : edit.autosavedAt ? "Autosave" : null}
             <span>
               +{edit.linesAdded} −{edit.linesRemoved}
             </span>

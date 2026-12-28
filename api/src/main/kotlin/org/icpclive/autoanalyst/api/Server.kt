@@ -66,7 +66,7 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
             config.api.icatDirectory?.toFile()?.let { directory ->
                 staticFiles("/icat/assets", directory.resolve("assets"))
                 val root = "/icat/contests/{contestId}"
-                val pages = listOf("status", "scoreboard", "commentary", "timeline", "activity", "teams", "problems", "submissions")
+                val pages = listOf("files", "status", "scoreboard", "commentary", "timeline", "activity", "teams", "problems", "submissions")
                 val details = listOf("teams", "problems", "submissions", "commentary").map { "$it/{id}" }
                 for (path in listOf(root, "$root/") + (pages + details).map { "$root/$it" }) {
                     get(path) { call.respondFile(directory.resolve("index.html")) }

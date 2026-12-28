@@ -147,6 +147,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contests/{contestId}/file-mappings/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Append an inference or manual decision for an effective contest interval */
+        put: operations["mapFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read mappings at atMs or the latest edit, including both revision histories */
+        get: operations["files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/contests/{contestId}/timeline": {
         parameters: {
             query?: never;
@@ -575,6 +609,19 @@ export interface components {
             sequence: number;
             generation: components["schemas"]["Generation"];
         };
+        /** AnalysisFrame.Mapping */
+        "AnalysisFrame.Mapping": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "file-mapping";
+            sequence: number;
+            teamId: string;
+            path: string;
+            /** @enum {string} */
+            operation: "invalidate";
+        };
         /** AnalysisFrame.Removed */
         "AnalysisFrame.Removed": {
             /**
@@ -889,7 +936,7 @@ export interface components {
             throughSequence: number;
         };
         /** AnalysisFrame */
-        AnalysisFrame: components["schemas"]["AnalysisFrame.Activated"] | components["schemas"]["AnalysisFrame.Edits"] | components["schemas"]["AnalysisFrame.Head"] | components["schemas"]["AnalysisFrame.Removed"] | components["schemas"]["AnalysisFrame.Revision"] | components["schemas"]["AnalysisFrame.Standings"] | components["schemas"]["AnalysisFrame.State"] | components["schemas"]["AnalysisFrame.Submission"] | components["schemas"]["AnalysisFrame.Workers"] | components["schemas"]["AnalysisFrame.SyncComplete"];
+        AnalysisFrame: components["schemas"]["AnalysisFrame.Activated"] | components["schemas"]["AnalysisFrame.Edits"] | components["schemas"]["AnalysisFrame.Head"] | components["schemas"]["AnalysisFrame.Mapping"] | components["schemas"]["AnalysisFrame.Removed"] | components["schemas"]["AnalysisFrame.Revision"] | components["schemas"]["AnalysisFrame.Standings"] | components["schemas"]["AnalysisFrame.State"] | components["schemas"]["AnalysisFrame.Submission"] | components["schemas"]["AnalysisFrame.Workers"] | components["schemas"]["AnalysisFrame.SyncComplete"];
         /** Edit */
         Edit: {
             teamId: string;
@@ -915,12 +962,44 @@ export interface components {
             edits: components["schemas"]["Edit"][];
             gitTag?: string | null;
         };
+        /** MappingWrite */
+        MappingWrite: {
+            teamId: string;
+            path: string;
+            /** @enum {string} */
+            action: "INFER" | "ASSIGN" | "IGNORE" | "CLEAR";
+            problemId?: string | null;
+            fromMs?: number | null;
+            untilMs?: number | null;
+            author?: string | null;
+            method?: string | null;
+            algorithmVersion?: string | null;
+            configHash?: string | null;
+            evidence?: string[];
+        };
+        /** MappingRevision */
+        MappingRevision: {
+            requestId: string;
+            revision: number;
+            /** Format: date-time */
+            recordedAt: string;
+            decision: components["schemas"]["MappingWrite"];
+        };
+        /** Attribution */
+        Attribution: {
+            problemId?: string | null;
+            inferredProblemId?: string | null;
+            /** @enum {string|null} */
+            manual?: "INFER" | "ASSIGN" | "IGNORE" | "CLEAR" | null;
+            ignored: boolean;
+        };
         /** Observation */
         Observation: {
             source: string;
             batchId: string;
             edit: components["schemas"]["Edit"];
             gitTag?: string | null;
+            attribution?: components["schemas"]["Attribution"] | null;
         };
         /** SubmissionRevision */
         SubmissionRevision: {
@@ -936,6 +1015,20 @@ export interface components {
             observation?: components["schemas"]["Observation"] | null;
             submission?: components["schemas"]["SubmissionRevision"] | null;
             commentary?: components["schemas"]["Commentary"] | null;
+        };
+        /** FileView */
+        FileView: {
+            teamId: string;
+            path: string;
+            latest: components["schemas"]["TimelineItem"];
+            attribution: components["schemas"]["Attribution"];
+            inferences: components["schemas"]["MappingRevision"][];
+            overrides: components["schemas"]["MappingRevision"][];
+        };
+        /** FileDirectory */
+        FileDirectory: {
+            generationId: number;
+            files: components["schemas"]["FileView"][];
         };
         /** Timeline */
         Timeline: {
@@ -1519,8 +1612,130 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Conflicting batch */
+            /** @description Conflicting request identity */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    mapFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MappingWrite"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MappingRevision"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting request identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    files: {
+        parameters: {
+            query?: {
+                teamId?: string;
+                problemId?: string;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+                atMs?: number;
+                unclassified?: boolean;
+                overridden?: boolean;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDirectory"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

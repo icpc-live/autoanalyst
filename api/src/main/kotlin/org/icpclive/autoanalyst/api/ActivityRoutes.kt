@@ -17,6 +17,9 @@ import io.ktor.utils.io.ExperimentalKtorApi
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.v1.EditBatch
 import org.icpclive.autoanalyst.model.v1.EditReceipt
+import org.icpclive.autoanalyst.model.v1.FileDirectory
+import org.icpclive.autoanalyst.model.v1.MappingRevision
+import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.icpclive.autoanalyst.model.v1.Timeline
 
 private val badActivity = ApiError("invalid_activity", "Check the edit batch or timeline filters")
@@ -36,29 +39,33 @@ private suspend inline fun <reified T : Any> RoutingCall.activity(contest: Strin
         respond(HttpStatusCode.BadRequest, badActivity)
     } catch (_: InvalidActivity) {
         respond(HttpStatusCode.BadRequest, badActivity)
+    } catch (_: MappingConflict) {
+        respond(HttpStatusCode.Conflict, ApiError("mapping_conflict", "Conflicting mapping request ID"))
     } catch (_: BatchConflict) {
         respond(HttpStatusCode.Conflict, ApiError("batch_conflict", "Different edits for the same source and batch"))
     }
 }
 
+private fun RoutingCall.value(name: String) = request.queryParameters.getAll(name)?.let { it.singleOrNull()?.takeIf(String::isNotBlank) ?: throw InvalidActivity() }
+private fun RoutingCall.flag(name: String) = value(name)?.let { it.toBooleanStrictOrNull() ?: throw InvalidActivity() } ?: false
+private fun RoutingCall.time(name: String) = value(name)?.let { it.toLongOrNull() ?: throw InvalidActivity() }
 private fun RoutingCall.filters(): TimelineFilter {
-    fun value(name: String) = request.queryParameters.getAll(name)?.let { it.singleOrNull()?.takeIf(String::isNotBlank) ?: throw InvalidActivity() }
-    fun time(name: String) = value(name)?.let { it.toLongOrNull() ?: throw InvalidActivity() }
     val from = time("fromMs") ?: Long.MIN_VALUE
     val until = time("untilMs") ?: Long.MAX_VALUE
     if (from >= until) throw InvalidActivity()
-    return TimelineFilter(value("teamId"), value("problemId"), from, until, value("includeRetracted")?.let { it.toBooleanStrictOrNull() ?: throw InvalidActivity() } ?: false)
+    return TimelineFilter(value("teamId"), value("problemId"), from, until, flag("includeRetracted"))
 }
 
 @OptIn(ExperimentalKtorApi::class)
 private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boolean) {
+    val mapping = T::class == MappingRevision::class
     parameters {
         path("contestId") {
             schema = jsonSchema<String>()
             required = true
         }
         if (write) {
-            path("batchId") {
+            path(if (mapping) "requestId" else "batchId") {
                 schema = jsonSchema<String>()
                 required = true
             }
@@ -73,13 +80,18 @@ private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boole
                 schema = jsonSchema<Long>()
                 description = "Exclusive contest time"
             }
-            query("includeRetracted") { schema = jsonSchema<Boolean>() }
+            if (T::class == Timeline::class) query("includeRetracted") { schema = jsonSchema<Boolean>() }
+            if (T::class == FileDirectory::class) {
+                query("atMs") { schema = jsonSchema<Long>() }
+                query("unclassified") { schema = jsonSchema<Boolean>() }
+                query("overridden") { schema = jsonSchema<Boolean>() }
+            }
         }
     }
     if (write) {
         requestBody {
             required = true
-            ContentType.Application.Json { schema = jsonSchema<EditBatch>() }
+            ContentType.Application.Json { schema = if (mapping) jsonSchema<MappingWrite>() else jsonSchema<EditBatch>() }
         }
     }
     responses {
@@ -101,7 +113,7 @@ private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boole
         }
         if (write) {
             HttpStatusCode.Conflict {
-                description = "Conflicting batch"
+                description = "Conflicting request identity"
                 ContentType.Application.Json { schema = jsonSchema<ApiError>() }
             }
         }
@@ -120,6 +132,30 @@ internal fun Route.activityRoutes(contest: String, progress: Progress, active: A
         operationId = "submitEdits"
         summary = "Record one immutable batch per source and ID"
         activitySpec<EditReceipt>(true)
+    }
+    put("/file-mappings/{requestId}") {
+        call.activity<MappingRevision>(contest, progress, active) {
+            val id = requireNotNull(call.pathParameters["requestId"])
+            val write = call.receive<MappingWrite>()
+            return@activity { decide(id, write) }
+        }
+    }.describe {
+        operationId = "mapFile"
+        summary = "Append an inference or manual decision for an effective contest interval"
+        activitySpec<MappingRevision>(true)
+    }
+    get("/files") {
+        call.activity<FileDirectory>(contest, progress, active) {
+            val filter = call.filters()
+            val at = call.time("atMs")
+            val unknown = call.flag("unclassified")
+            val manual = call.flag("overridden")
+            return@activity { files(filter, at, unknown, manual) }
+        }
+    }.describe {
+        operationId = "files"
+        summary = "Read mappings at atMs or the latest edit, including both revision histories"
+        activitySpec<FileDirectory>(false)
     }
     get("/timeline") {
         call.activity<Timeline>(contest, progress, active) {

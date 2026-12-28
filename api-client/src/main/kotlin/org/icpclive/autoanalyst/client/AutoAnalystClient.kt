@@ -40,7 +40,10 @@ import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.ContestState
 import org.icpclive.autoanalyst.model.v1.EditBatch
 import org.icpclive.autoanalyst.model.v1.EditReceipt
+import org.icpclive.autoanalyst.model.v1.FileDirectory
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.MappingRevision
+import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Problem
 import org.icpclive.autoanalyst.model.v1.ResultRef
@@ -106,6 +109,18 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
 
     suspend fun contestState(contestId: String): ContestState = http.get { contestPath(contestId, "state") }.checked().body()
+
+    suspend fun mapFile(contestId: String, id: String, write: MappingWrite): MappingRevision = http.put {
+        contestPath(contestId, "file-mappings", id)
+        contentType(ContentType.Application.Json)
+        setBody(write)
+    }.checked().body()
+
+    suspend fun files(contestId: String, teamId: String? = null, atMs: Long? = null): FileDirectory = http.get {
+        contestPath(contestId, "files")
+        parameter("teamId", teamId)
+        parameter("atMs", atMs)
+    }.checked().body()
 
     suspend fun submitEdits(contestId: String, batchId: String, batch: EditBatch): EditReceipt = http.put {
         contestPath(contestId, "edit-batches", batchId)

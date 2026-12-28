@@ -243,9 +243,28 @@ The collector retains configured source extensions and timestamp evidence from a
 
 ## Record edits and read the timeline
 
-Send [a batch](api/src/test/resources/contracts/v1/edit-batch.json) to `PUT /api/v1/contests/practice/edit-batches/{batchId}` on the internal listener. Reuse the source, batch ID and identical body on retry. A changed payload returns 409. Team and problem references use visible IDs. Paths are relative and unique per team in a batch. The optional `inferredProblemId` seeds attribution until M6.
+Send [a batch](api/src/test/resources/contracts/v1/edit-batch.json) to `PUT /api/v1/contests/practice/edit-batches/{batchId}` on the internal listener. Reuse the source, batch ID and identical body on retry. A changed payload returns 409. Team and problem references use visible IDs. Paths are relative and unique per team in a batch. The optional `inferredProblemId` seeds attribution for clients without a separate inference step.
 
 Read `GET /api/v1/contests/practice/timeline?teamId=2&problemId=bridges` for edits, submission transitions and latest commentary. Optional `fromMs` is inclusive and `untilMs` exclusive. Add `includeRetracted=true` for withdrawn messages. Re-read after an `edits` invalidation. The activity view counts observed edits and distinct teams. The legacy `/edit_activity/{id}` estimate of minutes is retired. Consumers requiring that estimate must migrate separately.
+
+### Revise file mappings
+
+Use **Files** in iCAT to find unclassified or overridden files and inspect manual and inferred histories. Blank interval bounds cover the entire file history. UI inputs use contest seconds. The API and CLI use milliseconds, inclusive at the start and exclusive at the end. To repeat an operation after a lost response, keep the request ID and decision unchanged.
+
+Run `code-analyzer map --config <directory> mapping.yaml` with a file like this one.
+
+```yaml
+requestId: practice-ignore-1
+decision:
+  teamId: "2"
+  path: A.cpp
+  action: IGNORE
+  author: Ada
+  fromMs: 300000
+  untilMs: 360000
+```
+
+`PUT /file-mappings/{requestId}` takes the decision object. `ASSIGN` needs a visible `problemId`. `IGNORE` preserves the raw edit but removes it from problem totals. `CLEAR` reveals the latest applicable inference. Each operation takes a new request ID. `INFER` records the method, algorithm version, configuration hash and evidence. The analyzer uses official labels and keywords keyed by problem ID. Run `scan` after changing keyword or decoration settings to revise existing files. `GET /files` returns the effective decision at the latest edit or `atMs`, with optional `unclassified=true` and `overridden=true` filters.
 
 ## Follow the analysis feed
 
