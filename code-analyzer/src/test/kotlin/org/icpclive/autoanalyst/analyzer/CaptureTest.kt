@@ -1,5 +1,6 @@
 package org.icpclive.autoanalyst.analyzer
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,7 +16,7 @@ import kotlin.time.Instant
 class CaptureTest {
     @TempDir lateinit var root: Path
 
-    @Test fun localCaptureIsIsolatedAndRetainsTimes() {
+    @Test fun localCaptureIsIsolatedAndRetainsTimes() = runBlocking {
         root.resolve("common.yaml").writeText("contestId: practice\ntimeZone: UTC\napiUrl: http://localhost:8100")
         root.resolve("code-analyzer").createDirectories().resolve("analyzer.yaml").writeText("source: local\nrepository: ../captures.git\nlocalDirectory: ../teams\nextensions: {cpp: cpp}")
         val config = configuration(root)

@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":api-client"))
     implementation(project(":config"))
     implementation(libs.coroutines)
+    implementation(libs.ktor.client.cio)
     implementation(libs.slf4j)
     runtimeOnly(libs.logback.classic)
 }

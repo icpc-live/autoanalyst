@@ -1,7 +1,13 @@
 source: team-backups
 repository: /var/lib/autoanalyst/backups.git
 localDirectory: /var/lib/autoanalyst/incoming
+# For CDS, replace localDirectory with the following settings.
+# cds:
+#   baseUrl: https://cds.example.org/api/
+#   user: collector
+#   passwordFile: /run/secrets/backup-password
 interval: 15s
+simulationRate: 1.0
 extensions:
   cpp: cpp
   cc: cpp

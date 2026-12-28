@@ -1,5 +1,6 @@
 package org.icpclive.autoanalyst.analyzer
 
+import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -14,7 +15,7 @@ fun main(args: Array<String>) {
     try {
         val config = configuration(Path.of(args[2]))
         if (args[0] == "capture") {
-            val head = Collector(config, History(config.settings.repository)).capture()
+            val head = runBlocking { Collector(config, History(config.settings.repository)).capture() }
             log.atInfo().addKeyValue("commit", head).log("capture_complete")
         }
     } catch (e: Exception) {
