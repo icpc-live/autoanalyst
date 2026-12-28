@@ -544,8 +544,8 @@ Use one policy per resource type. Consumers receive only changes to visible stat
 
 | Event kind | Examples | Client action |
 |---|---|---|
-| Complete resource | Team, problem, submission with verdict, commentary revision, edit or edit batch, file mapping | Replace by ID or apply the batch idempotently |
-| Invalidation or reference | Scoreboard revision, affected team/problem/time ranges, large analysis artifact | Mark affected resources stale and retrieve current representations as needed |
+| Complete resource | Team, problem, submission with verdict, commentary revision, file mapping | Replace by ID |
+| Invalidation or reference | Scoreboard revision, edit batch receipt, affected team/problem/time ranges, large analysis artifact | Mark affected resources stale and retrieve current representations as needed |
 | Lifecycle | Generation activated, worker status changed | Update status and refresh affected resources |
 
 Include sufficient scope to invalidate previously displayed data. A generation change must replace or invalidate all affected cached collections, including objects absent from the replacement. No raw submission files are embedded. A notification about a derived view does not guarantee that an old revision of the view remains retrievable.
@@ -560,9 +560,10 @@ M3.3 defines the following [v1 frames](../api-model/src/main/kotlin/org/icpclive
 | `submission`, `submission-removed` | Replace the run from `data` or remove `submissionId`. Metadata changes can hide or reveal submissions. |
 | `commentary` | Replace by `data.id`. Apply internal priority edits, corrections, retractions and restorations in revision order. |
 | `scoreboard` | Invalidate the scoreboard. The frame identifies the generation, revision and worker input position covered by the snapshot. |
+| `edits` | Invalidate timelines. The batch receipt identifies the collection source, batch ID and observation count. |
 | `workers` | Refresh the worker directory after a session, received position or checkpoint changes. Check heartbeat freshness through the directory. Timestamp-only heartbeats generate no events. |
 
-The initial activation transaction records the visible snapshot after reconciliation. Subsequent input batches record the final visible changes to each affected run. Fetch submission history separately for intermediate revisions. An `edits` invalidation carries the accepted batch receipt. Refresh affected timelines, including those for the current generation after activation. File mapping events follow in M6.
+The initial activation transaction records the visible snapshot after reconciliation. Subsequent input batches record the final visible changes to each affected run. Fetch submission history separately for intermediate revisions. Refresh affected timelines, including those for the current generation after activation. File mapping events follow in M6.
 
 ### Connecting and reconnecting
 
@@ -599,7 +600,7 @@ Build a React and TypeScript single-page application with Vite. Use declarative 
 | Scoreboard and commentary | Standings alongside selected feeds |
 | Activity | Editing activity and related contest events |
 
-Preserve the classic filters. High priority means priority ≤ 0. Important submissions are automatic items with a submission and priority ≤ 2. Important events combine the two. Support independent filtering, sorting, pinning and pausing. Pausing freezes one panel's presentation while ingestion continues. Resume without losing the reading position. Support adding, removing, moving, resizing, tabbing and maximizing panels, named local layouts and reset to presets. Locking and layout import/export are desirable. Linked panels, managed floating windows and server-side sharing can wait.
+Preserve the classic filters. High priority means `BREAKING` (legacy priority ≤ 0). Important submissions are automatic items with a submission and `BREAKING` or `NORMAL` priority (legacy priority ≤ 2). Important events combine the two. Support independent filtering, sorting, pinning and pausing. Pausing freezes one panel's presentation while ingestion continues. Resume without losing the reading position. Support adding, removing, moving, resizing, tabbing and maximizing panels, named local layouts and reset to presets. Locking and layout import/export are desirable. Linked panels, managed floating windows and server-side sharing can wait.
 
 | State | Owner and lifetime |
 |---|---|

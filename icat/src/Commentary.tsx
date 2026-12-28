@@ -6,14 +6,17 @@ import { useData } from "./live";
 import { base, HttpError, request, segment, type Model } from "./api";
 import { preferences } from "./preferences";
 import type { Message } from "./feed";
-import { clock, Team, Problem, type Filter } from "./Results";
+import { clock, Team, Problem, type Filter } from "./References";
 import css from "./App.module.css";
 
 export function Entry({ item }: { item: Message }) {
   const { root } = useData();
   const c = item.content;
   return (
-    <article className={css.entry}>
+    <article
+      className={css.entry}
+      data-anchor={"commentary-" + item.id + "-" + item.revision}
+    >
       <div>
         <time>{clock(c.contestTimeMs)}</time>{" "}
         <b>{item.author || item.ruleId}</b>
@@ -163,7 +166,11 @@ export function Editor({
       phase.type === "running"
         ? Math.min(
             contest.durationMs,
-            Math.max(0, Date.now() - Date.parse(phase.startedAt)),
+            Math.max(
+              0,
+              (Date.now() - Date.parse(phase.startedAt)) *
+                contest.emulationSpeed,
+            ),
           )
         : phase.type === "before"
           ? 0

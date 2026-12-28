@@ -10,6 +10,8 @@ export function useLive(id: string) {
   const { view, connection, warning, notice } = useStore(feed.store);
   const board = useQuery({
     ...standings(id, view),
+    placeholderData: (previous) =>
+      previous?.generationId === view.generation ? previous : undefined,
     enabled: !!view.boardRevision && connection === "Live",
   });
   return {

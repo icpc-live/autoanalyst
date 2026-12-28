@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { base, request, segment, type Model } from "./api";
 import { useData } from "./live";
-import { clock, Team, Problem, Verdict, type Filter } from "./Results";
+import { clock, Team, Problem, Verdict, type Filter } from "./References";
 import { Entry } from "./Commentary";
 import css from "./App.module.css";
 
@@ -12,6 +12,7 @@ export function useTimeline(
     untilMs?: string;
     includeRetracted?: string;
   },
+  enabled = true,
 ) {
   const { id, view, connection } = useData();
   const query = new URLSearchParams();
@@ -25,7 +26,7 @@ export function useTimeline(
       query.toString(),
       view.activityRevision,
     ],
-    enabled: connection === "Live" && !!view.contest,
+    enabled: enabled && connection === "Live" && !!view.contest,
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const result = await request<Model["Timeline"]>(

@@ -1,6 +1,6 @@
 .shell {
   --border: var(--mantine-color-default-border);
-  --muted: var(--mantine-color-dimmed);
+  --muted: light-dark(#596678, #b2bbcc);
   --accent: light-dark(#414cc6, #a6b1ff);
   --surface: var(--mantine-color-body);
   --wash: light-dark(#f4f6fa, #17191d);
@@ -49,7 +49,7 @@
   gap: 6px;
   color: var(--muted);
   height: 100%;
-  font-weight: 550;
+  font-weight: 500;
   border-bottom: 2px solid transparent;
   text-decoration: none;
 }
@@ -226,4 +226,159 @@
     grid-column: 1/-1;
     grid-row: 1;
   }
+}
+.reading {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+.workspace {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px 10px;
+  gap: 9px;
+}
+.workspace .form {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 7px 12px;
+}
+.bar,
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.bar {
+  padding-top: 9px;
+}
+.bar input,
+.tools input,
+.shell select {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 4px 7px;
+  border-radius: 5px;
+  min-width: 80px;
+}
+.tools input {
+  flex: 1;
+  width: 90px;
+}
+.shell select {
+  cursor: pointer;
+}
+.tools {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.tools select {
+  max-width: 40%;
+}
+.dock {
+  flex: 1;
+  position: relative;
+  min-height: 200px;
+}
+.dock :global(.flexlayout__layout) {
+  --font-family: inherit;
+  --font-size: 13px;
+  --color-tab-content: var(--surface);
+  --color-text: var(--mantine-color-text);
+  --color-splitter: transparent;
+  --color-tabset-background: var(--wash);
+  --color-tabset-background-selected: var(--wash);
+}
+.dock :global(.flexlayout__tabset) {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.dock :global(.flexlayout__tab_button--selected) {
+  font-weight: 650;
+  color: var(--accent);
+  background: var(--surface);
+  border-top: 2px solid var(--accent);
+}
+.panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.message {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+.message article {
+  flex: 1;
+}
+.empty {
+  padding: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+@container (max-width:370px) {
+  .tools {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tools select {
+    min-width: 70px;
+  }
+}
+@media (max-width: 1190px) {
+  .shell header > span:first-of-type {
+    display: none;
+  }
+  .shell nav,
+  .shell header {
+    gap: 10px;
+    font-size: 13px;
+  }
+}
+.shell nav a:hover {
+  text-decoration: none;
+}
+.shell select {
+  color-scheme: light dark;
+}
+.shell :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.shell header > span[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 20px;
+  padding: 3px 9px;
+}
+.shell header > span[role="status"]::before {
+  content: "";
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.message .entry {
+  padding: 8px 10px;
+}
+.message .entry p {
+  margin: 2px 0;
+}
+.message .entry > a {
+  font-size: 12px;
+}
+.tools button {
+  color: var(--mantine-color-text);
 }

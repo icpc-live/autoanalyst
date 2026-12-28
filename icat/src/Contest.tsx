@@ -1,3 +1,5 @@
+import { Workspace } from "./Workspace";
+import { Reading } from "./Reading";
 import { Timeline } from "./Timeline";
 import { Commentary } from "./Commentary";
 import { Results } from "./Results";
@@ -95,6 +97,9 @@ export function Contest() {
           </strong>
           <span>{live.view.contest?.name ?? id}</span>
           <nav>
+            <NavLink to={root} end>
+              Workspace
+            </NavLink>
             {[
               "commentary",
               "scoreboard",
@@ -110,7 +115,14 @@ export function Contest() {
             <NavLink to={root + "activity"}>Activity</NavLink>
             <NavLink to={root + "status"}>Status</NavLink>
           </nav>
-          <span role="status">{live.connection}</span>
+          <span
+            className={
+              live.connection === "Live" ? styles.good : styles.pending
+            }
+            role="status"
+          >
+            {live.connection}
+          </span>
           <span className={styles.reader} aria-live="polite">
             {live.notice}
           </span>
@@ -143,33 +155,36 @@ export function Contest() {
             ),
         )}
         <main>
-          <Routes>
-            <Route path="timeline" element={<Timeline />} />
-            <Route path="activity" element={<Timeline edits />} />
-            <Route path="commentary/:id?" element={<Commentary />} />
-            {(["scoreboard", "teams", "problems", "submissions"] as const).map(
-              (p) => (
+          <Reading>
+            <Routes>
+              <Route index element={<Workspace key={id} />} />
+              <Route path="timeline" element={<Timeline />} />
+              <Route path="activity" element={<Timeline edits />} />
+              <Route path="commentary/:id?" element={<Commentary />} />
+              {(
+                ["scoreboard", "teams", "problems", "submissions"] as const
+              ).map((p) => (
                 <Route
                   key={p}
                   path={p + "/:id?"}
                   element={<Results page={p} />}
                 />
-              ),
-            )}
-            <Route
-              path="*"
-              element={
-                status.data ? (
-                  <>
-                    <Status data={status.data} />
-                    <Workers />
-                  </>
-                ) : (
-                  <p>Loading contest…</p>
-                )
-              }
-            />
-          </Routes>
+              ))}
+              <Route
+                path="*"
+                element={
+                  status.data ? (
+                    <>
+                      <Status data={status.data} />
+                      <Workers />
+                    </>
+                  ) : (
+                    <p>Loading contest…</p>
+                  )
+                }
+              />
+            </Routes>
+          </Reading>
         </main>
       </div>
     </Data.Provider>

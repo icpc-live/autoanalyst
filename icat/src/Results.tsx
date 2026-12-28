@@ -7,45 +7,7 @@ import { useData } from "./live";
 import type { Run } from "./feed";
 import css from "./App.module.css";
 
-export function clock(ms: number): string {
-  if (ms < 0) return "−" + clock(-ms);
-  const seconds = Math.floor(ms / 1000);
-  return [
-    Math.floor(seconds / 3600),
-    Math.floor(seconds / 60) % 60,
-    seconds % 60,
-  ]
-    .map((n) => String(n).padStart(2, "0"))
-    .join(":");
-}
-
-export function Team({ id }: { id: string }) {
-  const { view, root } = useData();
-  const team = view.contest?.teams.find((t) => t.id === id);
-  const org = view.contest?.organizations.find(
-    (o) => o.id === team?.organizationId,
-  );
-  return (
-    <Link to={root + "teams/" + segment(id)}>
-      {org?.displayName || team?.displayName || id}
-    </Link>
-  );
-}
-
-export function Problem({ id }: { id: string }) {
-  const { view, root } = useData();
-  const p = view.contest?.problems.find((p) => p.id === id);
-  return (
-    <Link to={root + "problems/" + segment(id)} title={p?.name}>
-      <span
-        style={{ borderColor: p?.color ?? undefined }}
-        className={css.problem}
-      >
-        {p?.label ?? id}
-      </span>
-    </Link>
-  );
-}
+import { clock, Team, Problem, Verdict } from "./References";
 
 export function Board({
   teamId,
@@ -148,20 +110,6 @@ export function Board({
   );
 }
 
-export function Verdict({ run }: { run: Run }) {
-  const r = run.result;
-  if (r.type === "pending") return <span className={css.pending}>Pending</span>;
-  if (r.type === "ioi") return <span>Score {r.scoreAfter}</span>;
-  return (
-    <span className={r.verdict.accepted ? css.good : css.bad}>
-      {r.verdict.accepted
-        ? "Accepted"
-        : r.verdict.shortName === "WA"
-          ? "Wrong Answer"
-          : r.verdict.shortName}
-    </span>
-  );
-}
 export function Submission({ run }: { run: Run }) {
   const { root } = useData();
   return (
@@ -178,7 +126,7 @@ export function Submission({ run }: { run: Run }) {
 export function History({ run }: { run: Run }) {
   const { id, view } = useData();
   const revisions = useQuery({
-    queryKey: [id, view.generation, "submission", run.id, run],
+    queryKey: [id, view.generation, "submission", run.id, view.through],
     queryFn: ({ signal }) =>
       request<Model["SubmissionRevision"][]>(
         base(id) + "/submissions/" + segment(run.id) + "/history",
@@ -200,7 +148,6 @@ export function History({ run }: { run: Run }) {
     </>
   );
 }
-export type Filter = { teamId?: string; problemId?: string };
 export function Results({
   page,
 }: {

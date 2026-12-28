@@ -84,12 +84,12 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 - [x] **M5.1** Add React, strict TypeScript, Vite, React Router, Mantine and the Gradle Node build. Generate and commit API types. Configure the development proxy and production static serving under `/icat/`. Check direct navigation, unknown API routes and missing assets.
 - [x] **M5.2** Implement the shared per-tab synchronizer, Zustand state, applied cursor and TanStack Query invalidations. Test reconnect, reload from zero, late responses, generation replacement, historical notification suppression and persistent connection warnings.
 - [x] **M5.3** Build scoreboard, team, problem, submission, commentary, note editing and status views. Implement the edit-batch API and seed one observation through HTTP. Show filtered activity and the contest timeline. Resolve the [legacy scoreboard and activity callers](autoanalyst-api-design.md#compatibility-and-design-limits) explicitly.
-- [ ] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
+- [x] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
 - [ ] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
 
-### Proposed delivery order for M5
+### Delivery order for M5
 
-Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three reviewable changes so an analyst can use the read-only views before note editing and seeded activity are finished.
+M5.3 separates read-only views, note editing and seeded activity.
 
 | Step | Deliverable | Check before continuing |
 |---|---|---|
@@ -113,6 +113,8 @@ Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three review
 
 **M5.3 verification.** The packaged API and Kotlin client submitted and retried a fixture over HTTP, rejected a changed batch and an invalid path, checked team, problem and time filters, then forced a rebuild. The edit and its single invalidation survived. `:icat:check` passed. M5.5 covers the pages in Chromium.
 
+**M5.4 verification.** `:icat:check` verified all four preset geometries and priority filters. Chromium loaded the classic 2×2 layout, paused one panel with Enter, received a message in another, resumed, navigated away and restored scroll, dragged a splitter, opened and closed a standings tab, saved and reloaded a named layout, retained a pin and reset to the preset. One stream served the tab across routes.
+
 ## M6 — Collect and attribute real edits
 
 - [ ] **M6.1** Implement Kotlin capture for local directories and CDS backups with native Git, team isolation, capture manifests and simulation from recorded history. Test failed fetches, paths, timestamps and autosaves without content changes.
@@ -134,7 +136,7 @@ Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three review
 
 ## Build and CI
 
-The [push workflow](../.github/workflows/build.yml) runs the working checks on every branch. The Kotlin tasks below are available now. Add frontend checks, browser scenarios and type generation in M5 with their first real inputs. Use local fixtures, no live credentials and no Docker dependency for ordinary tests. Retain test reports and sanitized failure diagnostics.
+The [push workflow](../.github/workflows/build.yml) runs the working checks on every branch. The tasks below cover the JVM modules, frontend, generated contracts and packaged Chromium scenario. Use local fixtures, no live credentials and no Docker dependency for ordinary tests. Retain test reports and sanitized failure diagnostics.
 
 | Command | Purpose |
 |---|---|
@@ -142,7 +144,7 @@ The [push workflow](../.github/workflows/build.yml) runs the working checks on e
 | `./gradlew lint` | Read-only ktlint, compiler, ESLint, strict TypeScript and Prettier checks |
 | `./gradlew test` | Kotlin unit tests and frontend Vitest / React Testing Library tests |
 | `./gradlew integrationTest` | Database, HTTP, adapter and protocol tests |
-| `./gradlew e2eTest` | Packaged services and browser scenarios as they become available |
+| `./gradlew e2eTest` | Packaged API, Katalyzer and Chromium on the reference contest |
 | `./gradlew generateApiTypes` | Regenerate committed iCAT types from OpenAPI |
 | `./gradlew check` | Run lint, unit, integration, end-to-end and generated-type freshness checks |
 | `./gradlew build` | Run checks and assemble distributions |
