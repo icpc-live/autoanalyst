@@ -21,6 +21,11 @@ internal class Progress {
 
     val ready: Boolean get() = current == null || current?.phase == "live"
 
+    @Volatile var historyRestricted = false
+
+    @Volatile var targetId: Long? = null
+    val historyReady get() = ready && !historyRestricted
+
     fun report(phase: String, issues: Set<String> = emptySet(), persistent: Int = 0, failed: Boolean = false) {
         mismatchSince = if (issues.isEmpty()) null else mismatchSince ?: start.elapsedNow().inWholeMilliseconds
         current = SynchronizationStatus(phase, 0, issues.size, issues.take(8), persistent, failed, null)
@@ -79,13 +84,14 @@ internal class LiveInput(private val store: GenerationStore) {
     suspend fun commit() {
         val previous = generation
         generation = if (previous == null) {
-            store.stage(changes).also {
+            store.stage(changes, thawed).also {
                 log.atInfo().addKeyValue("generation", it.id).addKeyValue("throughSequence", it.throughSequence).log("generation_${it.state.name.lowercase()}")
             }
         } else {
             store.append(previous, changes)
         }
         changes.clear()
+        if (thawed) store.progress.historyRestricted = false
     }
 }
 

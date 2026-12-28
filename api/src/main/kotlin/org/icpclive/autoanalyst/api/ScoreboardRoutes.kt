@@ -19,7 +19,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
-import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
@@ -51,7 +50,7 @@ private suspend fun RoutingCall.readBoard(): ScoreboardWrite {
 internal fun Route.scoreboardRoutes(contestId: String, generations: GenerationStore, boards: ScoreboardStore) {
     get(PATH) {
         val generation = call.resolveGeneration(contestId, generations) ?: return@get
-        if (generation.state == GenerationState.ABORTED) {
+        if (generation.id != generations.progress.targetId) {
             call.respond(HttpStatusCode.Gone, retired)
             return@get
         }

@@ -40,16 +40,12 @@ internal fun Handle.progress(contest: String, generation: Long, head: Long, sess
 }
 
 internal class AnalysisStore(private val database: Database, private val contest: String) {
-    private fun Handle.lockGeneration(generation: Long) = createQuery(
-        "SELECT * FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR SHARE",
-    ).bind("contest", contest).bind("id", generation).map { row, _ -> row.generation() }.findOne().orElseThrow { ObsoleteGeneration() }
-
     suspend fun submit(generation: Long, write: AnalysisWrite): ResultRef = database.transaction { handle ->
         val session = handle.currentSession(contest, write.workerId, write.sessionId)
         val result = write.outcome
         val rule = result.rule
         if (rule !in session.rules) throw WorkerConflict()
-        val current = handle.lockGeneration(generation)
+        val current = handle.requireTarget(contest, generation)
         if (!result.valid(current.throughSequence)) throw InvalidWorkerRequest()
         val ref = ResultRef(result.sequence, result.subject)
         val previous = handle.createQuery(
@@ -95,7 +91,7 @@ internal class AnalysisStore(private val database: Database, private val contest
 
     suspend fun complete(generation: Long, worker: String, write: CheckpointWrite): WorkerProgress = database.transaction { handle ->
         val session = handle.currentSession(contest, worker, write.sessionId)
-        val current = handle.lockGeneration(generation)
+        val current = handle.requireTarget(contest, generation)
         val head = current.throughSequence
         val range = write.completed
         if (range.fromSequence !in 1..head || range.throughSequence !in range.fromSequence..head) throw InvalidWorkerRequest()

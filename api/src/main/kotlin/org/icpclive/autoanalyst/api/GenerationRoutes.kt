@@ -14,7 +14,6 @@ import io.ktor.utils.io.writeStringUtf8
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.v1.Generation
-import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 
 private val ndjson = ContentType("application", "x-ndjson")
@@ -98,7 +97,7 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
 
     get("/generations/{generationId}/event-feed") {
         val generation = call.resolveGeneration(contestId, store) ?: return@get
-        if (generation.state == GenerationState.ABORTED) {
+        if (generation.id != store.progress.targetId) {
             call.respond(HttpStatusCode.Gone, ApiError("generation_aborted", "Generation was replaced"))
             return@get
         }

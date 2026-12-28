@@ -6,14 +6,14 @@ CREATE TABLE public.contest (
 CREATE TABLE public.generation (
     contest_id text NOT NULL REFERENCES public.contest,
     id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
-    state text NOT NULL CHECK (state IN ('staged', 'active', 'aborted')),
+    state text NOT NULL CHECK (state IN ('staged', 'active', 'retired', 'aborted')),
     tuning jsonb NOT NULL,
     tuning_hash text NOT NULL,
     boundary_sequence bigint NOT NULL CHECK (boundary_sequence >= 1),
     ingested_sequence bigint NOT NULL CHECK (ingested_sequence BETWEEN boundary_sequence AND 9007199254740991),
     -- The suffix is durable but invisible to workers until the activation commit.
     through_sequence bigint GENERATED ALWAYS AS (
-        CASE WHEN state = 'active' THEN ingested_sequence ELSE boundary_sequence END
+        CASE WHEN state IN ('active', 'retired') THEN ingested_sequence ELSE boundary_sequence END
     ) STORED,
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (contest_id, id)

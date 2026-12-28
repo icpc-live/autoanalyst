@@ -37,7 +37,11 @@ private inline fun <reified T : Any> Route.resource(
             return@get
         }
         val id = call.pathParameters["id"]
-        val value = if (progress.ready) active.read { read(id) } else null
+        val value = if (progress.ready) {
+            active.read { if (progress.historyRestricted && state().generation.id != progress.targetId) null else read(id) }
+        } else {
+            null
+        }
         if (value == null) {
             call.respond(HttpStatusCode.ServiceUnavailable, ApiError("contest_not_active", "Contest is not active"))
         } else {

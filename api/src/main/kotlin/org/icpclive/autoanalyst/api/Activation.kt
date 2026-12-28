@@ -46,9 +46,7 @@ internal class Activation(
         ).bind("contest", contest).bind("timeout", heartbeatTimeout.toMillis())
             .map { row, _ -> row.session() to row.getBoolean("fresh") }.list()
         val fresh = owners.filter { it.second }.map { it.first }
-        val generation = handle.createQuery(
-            "SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') FOR UPDATE",
-        ).bind("contest", contest).map { row, _ -> row.generation() }.findOne().orElse(null) ?: return@transaction null
+        val generation = handle.workerTarget(contest, exclusive = true) ?: return@transaction null
         if (generation.state == GenerationState.ACTIVE) return@transaction generation
 
         val boundary = generation.boundarySequence
@@ -60,6 +58,9 @@ internal class Activation(
         val readyWorkers = completed.filter { it in fresh }.map { it.workerId }
         if (!readyWorkers.containsAll(requiredWorkers)) return@transaction null
 
+        // Retiring first locks out active-view writes, including notes. Any
+        // in-flight note commits before we take the commentary journal lock.
+        handle.execute("UPDATE generation SET state = 'retired' WHERE contest_id = ? AND state = 'active'", contest)
         handle.execute("INSERT INTO commentary_stream(contest_id) VALUES (?) ON CONFLICT DO NOTHING", contest)
         Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules })
 

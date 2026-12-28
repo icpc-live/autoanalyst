@@ -36,7 +36,7 @@ private suspend fun Database.score(contest: String, generation: Generation, sess
 
 internal suspend fun Database.activate(contest: String, generation: Generation, required: List<String> = emptyList()): Generation {
     val workers = WorkerStore(this, contest, required)
-    val session = workers.register(owner).sessionId
+    val session = workers.register(owner.copy(registrationId = "start-${generation.id}")).sessionId
     score(contest, generation, session)
     val active = checkNotNull(Activation(this, contest, required, Duration.ofSeconds(10)).tryActivate())
     workers.release(owner.workerId, session)
@@ -49,6 +49,55 @@ class ActivationTest {
     lateinit var directory: Path
 
     private fun TestDatabase.open() = Database.open(DatabaseConfig(name, "postgres", directory.resolve("unused"), port = port), Secret("test"))
+
+    @Test
+    fun replacementFencesOldWorkersAndDrainsConcurrentInputAfterRecoveredCheckpoint() = runBlocking {
+        val db = TestDatabase()
+        val contest = "practice"
+        val events = normalize(referenceSource(directory).replay())
+        db.open().use { database ->
+            val initial = GenerationStore(database, contest)
+            val old = database.activate(contest, initial.stage(events))
+            val previousBoard = checkNotNull(ActiveContest(database, contest).read { scoreboard() })
+            // A forced reconstruction must not read or trust the broken prefix.
+            db.execute("DELETE FROM generation_event WHERE generation_id = ${old.id} AND sequence = 2")
+            assertFailsWith<IllegalStateException> { initial.stage(events) }
+            val store = GenerationStore(database, contest, rebuild = true)
+            val staged = store.stage(events)
+            val workers = WorkerStore(database, contest, listOf("main"))
+            val registration = WorkerRegistration("main", "original", false, emptyList())
+            val required = workers.register(registration).sessionId
+            val lagging = workers.register(WorkerRegistration("extra", "lagging", false, emptyList())).sessionId
+            val score = workers.register(owner).sessionId
+            val analysis = AnalysisStore(database, contest)
+            val activation = Activation(database, contest, listOf("main"), Duration.ofSeconds(10))
+            val checkpoint = CheckpointWrite(required, SequenceRange(1, 5), emptyList())
+            assertFailsWith<ObsoleteGeneration> { analysis.complete(old.id, "main", checkpoint) }
+            assertFailsWith<ObsoleteGeneration> { workers.heartbeat("main", WorkerHeartbeat(required, old.id, 5)) }
+            assertFailsWith<ObsoleteGeneration> {
+                ScoreboardStore(database, contest).write(old.id, ScoreboardWrite("score", score, previousBoard.copy(revision = 2)))
+            }
+            val run = events[1].data as Run
+            fun input(id: String) = listOf(Observation(run.copy(id = id)))
+            val pending = store.append(staged, input("before"))
+            database.score(contest, pending, score)
+            assertNull(activation.tryActivate())
+            val next = workers.register(registration.copy(registrationId = "restart", replaceSessionId = required))
+            assertFailsWith<WorkerConflict> { analysis.complete(staged.id, "main", checkpoint) }
+            val retry = checkpoint.copy(sessionId = next.sessionId)
+            val receipt = analysis.complete(staged.id, "main", retry)
+            assertEquals(receipt, analysis.complete(staged.id, "main", retry))
+            val switch = async { checkNotNull(activation.tryActivate()) }
+            val concurrent = async { store.append(pending, input("during")) }
+            switch.await()
+            val updated = store.append(concurrent.await(), input("after"))
+            assertEquals(GenerationState.ACTIVE, updated.state)
+            assertEquals(listOf("before", "during", "after"), store.page(updated, 5).map { (it.data as Run).id })
+            assertEquals(GenerationState.RETIRED, store.generation(old.id)?.state)
+            assertEquals(8, analysis.complete(updated.id, "extra", CheckpointWrite(lagging, SequenceRange(1, 8), emptyList())).committedThrough)
+            assertEquals(updated, activation.tryActivate())
+        }
+    }
 
     @Test
     fun activationRequiresCurrentOwnerAndContiguousDurableWorkFromLiveRequiredSessions() = runBlocking {
@@ -115,13 +164,17 @@ class ActivationTest {
         db.open().use { database ->
             val store = GenerationStore(database, "practice")
             assertEquals(active, store.stage(events))
-            assertFailsWith<IllegalStateException> { store.stage(events.dropLast(1)) }
             assertEquals(listOf(active), store.generations())
             val run = events.map { it.data }.filterIsInstance<Run>().first()
             store.append(active, listOf(Observation(run.copy(isHidden = true))))
             val view = ActiveContest(database, "practice")
             assertTrue(checkNotNull(view.read { submissions() }).none { it.id == run.id })
             assertTrue(checkNotNull(view.read { history(run.id) }).isEmpty())
+            val replacement = store.stage(events.dropLast(1))
+            assertEquals(listOf(replacement.id, active.id), store.generations().map { it.id })
+            assertEquals(active.id, view.read { state().generation.id })
+            assertFailsWith<ObsoleteGeneration> { store.append(active, events.takeLast(1)) }
+            Unit
         }
     }
 }

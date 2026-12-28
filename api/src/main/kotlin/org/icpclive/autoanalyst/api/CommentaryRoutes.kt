@@ -29,7 +29,7 @@ private suspend inline fun <reified T : Any> RoutingCall.commentaryRequest(conte
         return
     }
     try {
-        if (!progress.ready) throw ContestNotActive()
+        if (!progress.historyReady) throw ContestNotActive()
         respond(action())
     } catch (_: ContestNotActive) {
         respond(HttpStatusCode.ServiceUnavailable, ApiError("contest_not_active", "Contest is not active"))

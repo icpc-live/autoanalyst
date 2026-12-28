@@ -68,10 +68,12 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 ## M4 — Prove recovery and reconciliation
 
-- [ ] **M4.1** Handle ordinary restart, forced rebuild and changed tuning. Serve safe active reads during staging. Keep notes, edit records, overrides and feed history contest-scoped. Repeat the preservation checks with real edit data in M6.
-- [ ] **M4.2** Extend first activation to replacement generations. Test concurrent input on both sides of the boundary, a required worker crash, an optional worker lagging, stale writes, lost acknowledgements and API termination immediately before and after commit.
+- [x] **M4.1** Handle ordinary restart, forced rebuild and changed tuning. Serve safe active reads during staging. Keep notes, edit records, overrides and feed history contest-scoped. Repeat the preservation checks with real edit data in M6.
+- [x] **M4.2** Extend first activation to replacement generations. Test concurrent input on both sides of the boundary, a required worker crash, an optional worker lagging, stale writes, lost acknowledgements and API termination immediately before and after commit.
 - [ ] **M4.3** Replay reordered, duplicate, omitted, coalesced and changed updates. Publish a missed historical first solve once, suppress a false temporary first solve, correct a changed verdict under the existing ID and preserve an unreconstructable prediction as unverified.
 - [ ] **M4.4** Exercise the 120-second initial-data and 10-second inactivity defaults with controlled time. Verify nonzero exit and no activation on timeout. Simulate a transparent reconnect with persistent differences. Confirm live diagnostics and operator-triggered recovery.
+
+**M4.1–M4.2 verification.** Focused JDK 21 integration tests passed for ordinary and forced startup, an interrupted candidate, changed input and tuning, a damaged prefix, stricter freeze, notes during staging, required worker replacement, optional lag, stale writes, lost acknowledgements and concurrent appends. The packaged worker stayed running as the API was killed inside a blocked activation transaction and again after commit. A restart recovered one activation per generation and the same three external events. Real edit preservation remains an M6 check.
 
 **Verify** by running each recovery fixture twice. Compare final standings, accepted outcomes, visible revisions and external tokens. A second unchanged reconstruction produces no announcement. Restarting a worker after writing results but before checkpointing closes the gap safely.
 

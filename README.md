@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M3.4.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M4.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -104,7 +104,7 @@ Set `ingestion.tuningFiles` to `[cds/advanced.json]` so the example uses label A
 
 ### Replay a staged generation
 
-For local files, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. After activation, a different replay or changed tuning stops startup with `active_reconciliation_required` and preserves the active data. Replacement of an active generation comes in M4.
+For local files, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. After activation, a different replay or changed tuning triggers a [replacement](#rebuild-a-contest).
 
 `GET /generations` lists the newest generation first. Use the `id` of the `staged` or `active` entry in both following requests. This example assumes a fresh database.
 
@@ -148,6 +148,18 @@ suspend fun main() {
 ```
 
 Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [active routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ActiveRoutes.kt), [commentary routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/CommentaryRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), [scoreboard routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ScoreboardRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+
+### Rebuild a contest
+
+An ordinary restart compares normalized input and effective tuning with the newest staged or active generation. A match preserves worker progress. To bypass the comparison and reconstruct even if the stored input log is damaged, start the API once with the following command. Use an ordinary restart to resume interrupted work.
+
+```sh
+api/build/install/api/bin/api serve --config /path/to/contest --rebuild-contest
+```
+
+Watch `/status` for `activeGenerationId`, `stagedGeneration` and source synchronization. After source validation, analysts can use the previous active views and write notes while workers process the staged generation. Readiness stays at HTTP 503 until cutover. The new scoreboard owner and required workers must cover the staged boundary. On success the old generation becomes `retired`. Worker input and writes for superseded generations return HTTP 410. Notes and feed cursors survive.
+
+If `historyRestricted` is true, earlier history contains a verdict covered by the current freeze. The API withholds the old views, commentary and both public-facing streams. Safe contest and scoreboard reads resume at cutover. The affected history stays unavailable until thaw or a corrected visibility policy. Never reset the contest database.
 
 ## Run Katalyzer
 

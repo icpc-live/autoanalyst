@@ -16,7 +16,7 @@ internal suspend fun RoutingCall.respondFeed(feed: DurableFeed, progress: Progre
     response.header("X-Accel-Buffering", "no")
     respondBytesWriter(contentType = ContentType("application", "x-ndjson")) {
         feed.stream(after, boundary) { page ->
-            check(progress.ready) { "Feed suspended" }
+            check(progress.historyReady) { "Feed suspended" }
             writeStringUtf8(page)
             flush()
         }

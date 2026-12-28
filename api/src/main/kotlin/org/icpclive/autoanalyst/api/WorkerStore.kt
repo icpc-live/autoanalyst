@@ -47,15 +47,14 @@ internal class WorkerStore(private val database: Database, private val contestId
     suspend fun directory(includeProgress: Boolean = true) = database.transaction { handle ->
         val current = sessions(handle)
         val generation = if (includeProgress) {
-            handle.createQuery("SELECT id, through_sequence FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active')")
-                .bind("contest", contestId).map { row, _ -> row.getLong(1) to row.getLong(2) }.findOne().orElse(null)
+            handle.workerTarget(contestId)
         } else {
             null
         }
         WorkerDirectory(
             requiredWorkers,
             current.map { session ->
-                if (generation == null) session else session.copy(progress = handle.progress(contestId, generation.first, generation.second, session))
+                if (generation == null) session else session.copy(progress = handle.progress(contestId, generation.id, generation.throughSequence, session))
             },
         )
     }
@@ -122,10 +121,7 @@ internal class WorkerStore(private val database: Database, private val contestId
         if (generation == null) {
             if (through != 0L) throw InvalidWorkerRequest()
         } else {
-            val head = handle.createQuery(
-                "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :generation AND state IN ('staged', 'active') FOR SHARE",
-            ).bind("contest", contestId).bind("generation", generation).mapTo(Long::class.java)
-                .findOne().orElseThrow { ObsoleteGeneration() }
+            val head = handle.requireTarget(contestId, generation).throughSequence
             if (through !in 0..head) throw InvalidWorkerRequest()
         }
         // A delayed retry can report an older position in this generation.

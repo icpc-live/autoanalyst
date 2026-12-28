@@ -20,6 +20,9 @@ enum class GenerationState {
     @SerialName("active")
     ACTIVE,
 
+    @SerialName("retired")
+    RETIRED,
+
     @SerialName("aborted")
     ABORTED,
 }

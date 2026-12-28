@@ -22,7 +22,11 @@ internal fun ContestMetadata.visible(): ContestMetadata {
 
 internal class ActiveContest(private val database: Database, private val contest: String) {
     // Pin the generation and visible head for the entire resource read.
-    suspend fun <T : Any> read(resource: View.() -> T): T? = database.transaction { handle ->
+    suspend fun <T> read(resource: View.() -> T): T? = database.transaction { handle ->
+        // Wait for an in-flight cutover before selecting the active row. At
+        // READ COMMITTED a single locking read can otherwise miss both rows.
+        handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR SHARE")
+            .bind("contest", contest).mapTo(String::class.java).findOne()
         val generation = handle.createQuery(
             "SELECT * FROM generation WHERE contest_id = :contest AND state = 'active' FOR SHARE",
         ).bind("contest", contest).map { row, _ -> row.generation() }.findOne().orElse(null) ?: return@transaction null

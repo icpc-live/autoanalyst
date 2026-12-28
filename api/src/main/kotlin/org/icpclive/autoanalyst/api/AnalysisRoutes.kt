@@ -19,7 +19,7 @@ internal fun Route.analysisRoute(contest: String, progress: Progress, feed: Anal
             call.respond(HttpStatusCode.NotFound, unknownContest)
             return@get
         }
-        val boundary = if (progress.ready) feed.head() else null
+        val boundary = if (progress.historyReady) feed.head() else null
         if (boundary == null) {
             call.respond(HttpStatusCode.ServiceUnavailable, ApiError("contest_not_active", "Contest is not active"))
             return@get

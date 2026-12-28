@@ -7,7 +7,7 @@ import java.nio.file.Path
 import java.sql.SQLException
 import kotlin.system.exitProcess
 
-private const val USAGE = "Usage: api (serve|validate-config) --config <directory>"
+private const val USAGE = "Usage: api serve --config <directory> [--rebuild-contest] | api validate-config --config <directory>"
 internal val log = LoggerFactory.getLogger("autoanalyst.api")
 
 fun main(args: Array<String>) {
@@ -15,12 +15,15 @@ fun main(args: Array<String>) {
         println(USAGE)
         return
     }
-    if (args.size != 3 || args[0] !in setOf("serve", "validate-config") || args[1] != "--config" || args[2].isBlank()) {
+    val rebuild = args.size == 4 && args.first() == "serve" && args.last() == "--rebuild-contest"
+    if ((!rebuild && args.size != 3) || args[0] !in setOf("serve", "validate-config") || args[1] != "--config" || args[2].isBlank()) {
         System.err.println(USAGE)
         exitProcess(2)
     }
     val config = try {
-        loadConfiguration(Path.of(args[2]))
+        loadConfiguration(Path.of(args[2])).also {
+            if (rebuild && it.ingestion == null) throw ConfigError("--rebuild-contest requires ingestion.settingsFile")
+        }
     } catch (e: ConfigError) {
         log.atError().addKeyValue("error", e.message).log("configuration_invalid")
         exitProcess(2)
@@ -40,7 +43,7 @@ fun main(args: Array<String>) {
     log.atInfo().addKeyValue("contestId", config.common.contestId).log("database_ready")
     try {
         database.use {
-            val store = GenerationStore(database, config.common.contestId, config.ingestion?.plan ?: Tuning())
+            val store = GenerationStore(database, config.common.contestId, config.ingestion?.plan ?: Tuning(), rebuild)
             val source = config.ingestion
             val sync = config.api.synchronization
             when (val mode = source?.mode) {

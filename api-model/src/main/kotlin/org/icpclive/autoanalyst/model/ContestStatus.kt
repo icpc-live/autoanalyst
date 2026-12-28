@@ -1,12 +1,16 @@
 package org.icpclive.autoanalyst.model
 
 import kotlinx.serialization.Serializable
+import org.icpclive.autoanalyst.model.v1.Generation
 
 @Serializable
 data class ContestStatus(
     val contestId: String,
     val databaseAvailable: Boolean,
     val synchronization: SynchronizationStatus? = null,
+    val activeGenerationId: Long? = null,
+    val stagedGeneration: Generation? = null,
+    val historyRestricted: Boolean = false,
 )
 
 @Serializable

@@ -35,9 +35,7 @@ internal class ScoreboardStore(private val database: Database, private val conte
         val session = handle.currentSession(contest, request.workerId, request.sessionId)
         if (!session.scoreboard) throw WorkerConflict()
         // Serialize even the first insert against another delivery and generation retirement.
-        val generation = handle.createQuery(
-            "SELECT * FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR UPDATE",
-        ).bind("contest", contest).bind("id", id).map { row, _ -> row.generation() }.findOne().orElseThrow { ObsoleteGeneration() }
+        val generation = handle.requireTarget(contest, id, exclusive = true)
         val board = request.snapshot
         if (board.generationId != id || board.throughSequence !in 1..generation.throughSequence || board.revision !in 1..9007199254740991L) {
             throw InvalidScoreboard()

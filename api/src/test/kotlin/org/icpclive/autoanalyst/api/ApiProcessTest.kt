@@ -323,6 +323,153 @@ class ApiProcessTest {
     }
 
     @Test
+    fun workerFollowsReplacementThroughApiCrashesOnBothSidesOfCommit() = runBlocking {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        fun activeId() = db.source.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT id FROM generation WHERE state = 'active'").use { if (it.next()) it.getLong(1) else null }
+            }
+        }
+        fun crash(process: Process) {
+            process.destroyForcibly()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        withMain {
+            runApi("serve") { process ->
+                awaitStartup(process)
+                runBlocking { awaitCondition { activeId() == 1L } }
+                crash(process)
+            }
+            // Hold the transaction after writing its new activation frame. The
+            // server cannot reach COMMIT before the test kills the process.
+            db.execute(
+                """
+                CREATE FUNCTION pause_activation() RETURNS trigger LANGUAGE plpgsql AS '
+                BEGIN PERFORM pg_advisory_xact_lock(4221); RETURN NEW; END';
+                CREATE TRIGGER pause_activation AFTER INSERT ON analysis_event
+                    FOR EACH ROW WHEN (NEW.payload->>'type' = 'generation-activated')
+                    EXECUTE FUNCTION pause_activation()
+                """.trimIndent(),
+            )
+            db.source.connection.use { lock ->
+                lock.createStatement().use { statement ->
+                    statement.execute("SELECT pg_advisory_lock(4221)")
+                    runApi("serve", "--rebuild-contest") { process ->
+                        awaitStartup(process)
+                        runBlocking {
+                            awaitCondition {
+                                statement.executeQuery("SELECT 1 FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND objid = 4221").use { it.next() }
+                            }
+                        }
+                        assertEquals(1, activeId())
+                        crash(process)
+                    }
+                }
+            }
+            db.execute("DROP TRIGGER pause_activation ON analysis_event")
+            assertEquals(1, activeId())
+            runApi("serve") { process ->
+                awaitStartup(process)
+                runBlocking { awaitCondition { activeId() == 2L } }
+                crash(process)
+            }
+        }
+        runApi("serve") { process ->
+            awaitStartup(process)
+            assertEquals(2, activeId())
+            db.source.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("SELECT count(*) FROM analysis_event WHERE payload->>'type' = 'generation-activated'").use {
+                        assertTrue(it.next())
+                        assertEquals(2, it.getInt(1))
+                    }
+                    statement.executeQuery("SELECT count(*) FROM commentary_revision WHERE external_sequence IS NOT NULL").use {
+                        assertTrue(it.next())
+                        assertEquals(3, it.getInt(1))
+                    }
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun forcedRestartPreservesActiveReadsAndNotesUntilCutover() {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json, tuningFiles: [tuning.json]}")
+        val tuning = directory.resolve("tuning.json")
+        tuning.writeText("[]")
+        val request = NoteWrite("during-rebuild", "Ada", AnalystNote("Watch #t2 on #pA", 435000))
+        AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+            fun launch(vararg args: String, checks: suspend () -> Unit) {
+                runApi("serve", *args) { process ->
+                    awaitStartup(process)
+                    runBlocking { checks() }
+                    process.destroy()
+                    assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                }
+            }
+            suspend fun ready() = awaitCondition { status(internal, "/health/ready") == 200 }
+            suspend fun state() = client.contestState("practice")
+            suspend fun status() = client.contestStatus("practice")
+            launch {
+                withMain { ready() }
+                assertEquals(1, state().generation.id)
+            }
+            launch {
+                ready()
+                assertEquals(1, client.generations("practice").size)
+                assertEquals(null, status().stagedGeneration)
+            }
+            launch("--rebuild-contest") {
+                val recovery = status()
+                assertEquals(1, recovery.activeGenerationId)
+                assertEquals(2, recovery.stagedGeneration?.id)
+                assertEquals(1, state().generation.id)
+                assertEquals(1, client.activeScoreboard("practice").generationId)
+                assertEquals(410, assertFailsWith<ApiException> { client.eventFeed("practice", 1).toList() }.status)
+                assertEquals(3, client.commentary("practice").size)
+                val note = client.createNote("practice", request)
+                assertEquals(200, status(external, "/api/contests/contest/commentary/${note.id}"))
+            }
+            launch {
+                assertEquals(2, status().stagedGeneration?.id)
+                val before = client.commentary("practice")
+                withMain { ready() }
+                assertEquals(2, state().generation.id)
+                assertEquals(GenerationState.RETIRED, client.generation("practice", 1).state)
+                assertEquals(before, client.commentary("practice"))
+                assertEquals(before.last(), client.createNote("practice", request))
+            }
+            tuning.writeText("""[{"type":"overrideContestSettings","name":"Renamed"}]""")
+            launch {
+                assertEquals(3, status().stagedGeneration?.id)
+                assertEquals("Practice Contest", state().contest.name)
+                withMain { ready() }
+                assertEquals("Renamed", state().contest.name)
+            }
+            tuning.writeText("""[{"type":"overrideContestSettings","name":"Renamed","freezeTimeSeconds":420}]""")
+            launch {
+                assertTrue(status().historyRestricted)
+                assertEquals(503, status(internal, "/api/v1/contests/practice/submissions"))
+                assertEquals(503, status(external, "/api/contests/contest/commentary"))
+                assertEquals(503, status(internal, "/api/v1/contests/practice/analysis-feed"))
+                withMain { ready() }
+                assertTrue(client.submissions("practice").filter { it.contestTimeMs >= 420000 }.all { it.result is Result.Pending })
+                assertEquals(503, status(internal, "/api/v1/contests/practice/commentary"))
+            }
+        }
+    }
+
+    @Test
     fun externalCommentaryReplaysAndCorrectsAcrossRestart() {
         val (internal, external) = ports()
         configure(internal, external)
@@ -748,9 +895,9 @@ class ApiProcessTest {
         )
     }
 
-    private fun runApi(command: String, verify: (Process) -> Unit) {
+    private fun runApi(command: String, vararg options: String, verify: (Process) -> Unit) {
         val executable = Path.of(System.getProperty("api.home"), "bin", "api")
-        val builder = ProcessBuilder(executable.toString(), command, "--config", directory.toString())
+        val builder = ProcessBuilder(executable.toString(), command, "--config", directory.toString(), *options)
         builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
         val process = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start()
         try {

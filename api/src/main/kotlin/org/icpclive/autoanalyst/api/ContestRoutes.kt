@@ -36,7 +36,7 @@ internal fun Route.contestApi(contestId: String, database: Database, store: Gene
                 call.respond(HttpStatusCode.NotFound, unknownContest)
                 return@get
             }
-            call.respond(ContestStatus(contestId, database.available(), store.progress.status()))
+            call.respond(store.status())
         }.describe {
             operationId = "getContestStatus"
             summary = "Read contest service status"

@@ -1,6 +1,8 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
@@ -21,8 +23,38 @@ internal fun ResultSet.generation() = Generation(
     getLong("ingested_sequence") - getLong("through_sequence"),
 )
 
-internal class GenerationStore(private val database: Database, private val contestId: String, private val tuning: Tuning = Tuning()) {
+// Discovery and all generation-bound writers select the same target. While
+// rebuilding, the active generation is a read-only fallback for contest data.
+internal fun Handle.workerTarget(contest: String, exclusive: Boolean = false): Generation? {
+    val lock = if (exclusive) "UPDATE" else "SHARE"
+    return createQuery(
+        "SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') ORDER BY id DESC LIMIT 1 FOR $lock",
+    ).bind("contest", contest).map { row, _ -> row.generation() }.findOne().orElse(null)
+}
+
+internal fun Handle.requireTarget(contest: String, id: Long, exclusive: Boolean = false) = workerTarget(contest, exclusive)?.takeIf { it.id == id } ?: throw ObsoleteGeneration()
+
+internal class GenerationStore(
+    private val database: Database,
+    private val contestId: String,
+    private val tuning: Tuning = Tuning(),
+    private val rebuild: Boolean = false,
+) {
     val progress = Progress()
+
+    suspend fun status(): ContestStatus {
+        val sync = progress.status()
+        if (!database.available()) return ContestStatus(contestId, false, sync)
+        val current = generations()
+        return ContestStatus(
+            contestId,
+            true,
+            sync,
+            current.singleOrNull { it.state == GenerationState.ACTIVE }?.id,
+            current.singleOrNull { it.state == GenerationState.STAGED },
+            progress.historyRestricted,
+        )
+    }
 
     suspend fun generations(): List<Generation> = database.transaction { handle ->
         handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest ORDER BY id DESC")
@@ -38,22 +70,32 @@ internal class GenerationStore(private val database: Database, private val conte
 
     // There is exactly one writer transaction per finite reconstruction. Readers
     // see the old candidate or the new complete prefix, never a partial import.
-    suspend fun stage(observations: List<Observation>): Generation = database.transaction { handle ->
+    suspend fun stage(observations: List<Observation>, thawed: Boolean = observations.any { it.thawed }): Generation = database.transaction { handle ->
         val events = normalize(observations)
         handle.execute("INSERT INTO contest(id) VALUES (?) ON CONFLICT DO NOTHING", contestId)
         handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR UPDATE")
             .bind("contest", contestId).mapTo(String::class.java).one()
 
-        val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') FOR UPDATE")
+        // A stricter freeze cannot be enforced by just filtering new events.
+        // An immutable replay can still contain a previously visible verdict.
+        val freeze = events.mapNotNull { (it.data as? ContestMetadata)?.freezeTimeMs }.minOrNull()
+        progress.historyRestricted = !thawed && freeze != null && handle.createQuery(
+            """
+            SELECT EXISTS (SELECT 1 FROM analysis_event WHERE contest_id = :contest
+                AND payload->>'type' = 'submission' AND (payload->'data'->>'contestTimeMs')::bigint >= :freeze
+                AND (payload->'data'->'result'->>'type' <> 'pending' OR payload->'data'->>'testedTimeMs' IS NOT NULL))
+            """.trimIndent(),
+        ).bind("contest", contestId).bind("freeze", freeze).mapTo(Boolean::class.java).one()
+        if (progress.historyRestricted) log.warn("history_restricted_by_freeze")
+
+        val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') ORDER BY id DESC LIMIT 1 FOR UPDATE")
             .bind("contest", contestId)
             .map { row, _ -> row.generation() to row.getString("tuning_hash") }.findOne().orElse(null)
         if (previous != null) {
-            if (previous.second == tuning.hash && matches(handle, previous.first, events)) return@transaction previous.first
-            if (previous.first.state == GenerationState.ACTIVE) {
-                log.error("active_reconciliation_required")
-                error("Replacing an active generation requires reconciliation")
+            if (!rebuild && previous.second == tuning.hash && matches(handle, previous.first, events)) return@transaction previous.first
+            if (previous.first.state == GenerationState.STAGED) {
+                handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.first.id)
             }
-            handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.first.id)
         }
         val generation = handle.createQuery(
             "INSERT INTO generation(contest_id, state, boundary_sequence, ingested_sequence, tuning, tuning_hash) VALUES (:contest, 'staged', :size, :size, CAST(:tuning AS jsonb), :hash) RETURNING *",
@@ -62,7 +104,7 @@ internal class GenerationStore(private val database: Database, private val conte
 
         insert(handle, generation.id, 0, events)
         generation
-    }
+    }.also { progress.targetId = it.id }
 
     // Fence each append on both generation identity and the expected log head.
     suspend fun append(generation: Generation, changes: List<Observation>): Generation {
@@ -70,9 +112,7 @@ internal class GenerationStore(private val database: Database, private val conte
         return database.transaction { handle ->
             // The ingestion coroutine can still hold a staged object when
             // activation wins the race. Inspect the locked database row.
-            val current = handle.createQuery(
-                "SELECT * FROM generation WHERE contest_id = :contest AND id = :id FOR UPDATE",
-            ).bind("contest", contestId).bind("id", generation.id).map { row, _ -> row.generation() }.one()
+            val current = handle.requireTarget(contestId, generation.id, exclusive = true)
             val journal = AnalysisJournal(handle, contestId)
             val ids = changes.mapNotNull { (it.data as? Run)?.id }.takeIf { it.size == changes.size }?.toSet()
             val before = if (current.state == GenerationState.ACTIVE) journal.snapshot(current, ids) else null
