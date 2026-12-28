@@ -1,3 +1,4 @@
+import { Activity } from "./Activity";
 import "flexlayout-react/style/combined.css";
 import { Actions, DockLocation, Layout } from "flexlayout-react";
 import { ActionIcon, Button, useComputedColorScheme } from "@mantine/core";
@@ -133,7 +134,12 @@ function Panel({
           {kind === "Scoreboard" ? (
             <Board search={query} />
           ) : isActivity ? (
-            (timeline.error?.message ?? (log && <Events items={log} />))
+            <>
+              {kind === "Editing activity" && (
+                <Activity filters={{}} compact paused={!!frozen} />
+              )}
+              {timeline.error?.message ?? (log && <Events items={log} />)}
+            </>
           ) : messages.length ? (
             messages.map((m) => (
               <div key={m.id} data-anchor={m.id} className={css.message}>

@@ -382,3 +382,29 @@
 .tools button {
   color: var(--mantine-color-text);
 }
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: var(--wash);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+  color: var(--muted);
+}
+.metrics b {
+  color: var(--mantine-color-text);
+  margin-left: 4px;
+}
+.chart {
+  margin-bottom: 12px;
+}
+.chart select {
+  max-width: 100%;
+}
+.shell code {
+  overflow-wrap: anywhere;
+}
+.shell h3 {
+  font-size: 14px;
+}

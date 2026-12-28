@@ -609,22 +609,71 @@ class ApiProcessTest {
             runBlocking {
                 withMain {
                     awaitCondition { status(internal, "/health/ready") == 200 }
-                    val runner = ProcessBuilder("sh", "node.sh", "run", "browser").directory(frontend.toFile())
-                    runner.environment()["ICAT_API"] = "http://127.0.0.1:$internal"
-                    runner.environment()["BROADCAST_API"] = "http://127.0.0.1:$external/api/contests/contest"
-                    val report = directory.resolve("browser.log")
-                    val test = runner.redirectErrorStream(true).redirectOutput(report.toFile()).start()
-                    try {
-                        assertTrue(test.waitFor(120, TimeUnit.SECONDS), report.readText())
-                        assertEquals(0, test.exitValue(), report.readText())
-                    } finally {
-                        if (test.isAlive) {
-                            test.descendants().forEach { it.destroyForcibly() }
-                            test.destroyForcibly().waitFor()
-                        }
-                    }
+                    browser(frontend, internal, external, "contest")
                 }
             }
+        }
+    }
+
+    private fun browser(frontend: Path, internal: Int, external: Int, scenario: String) {
+        val runner = ProcessBuilder("sh", "node.sh", "run", "browser", "--", "$scenario.spec.ts", "--output=build/playwright/$scenario").directory(frontend.toFile())
+        runner.environment()["ICAT_API"] = "http://127.0.0.1:$internal"
+        runner.environment()["BROADCAST_API"] = "http://127.0.0.1:$external/api/contests/contest"
+        val report = directory.resolve("browser.log")
+        val test = runner.redirectErrorStream(true).redirectOutput(report.toFile()).start()
+        try {
+            assertTrue(test.waitFor(120, TimeUnit.SECONDS), report.readText())
+            assertEquals(0, test.exitValue(), report.readText())
+        } finally {
+            if (test.isAlive) {
+                test.descendants().forEach { it.destroyForcibly() }
+                test.destroyForcibly().waitFor()
+            }
+        }
+    }
+
+    @Test
+    @Tag("browser")
+    fun capturedActivityAndMappings() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        val frontend = Path.of(System.getProperty("icat.home"))
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nicatDirectory: ${frontend.resolve("build/dist")}")
+        val collector = CollectorFixture(directory, internal)
+        runApi("serve") { process ->
+            awaitStartup(process)
+            runBlocking { withMain { awaitCondition { status(internal, "/health/ready") == 200 } } }
+            collector.capture(4, "int main() {}\n")
+            collector.run("drain")
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+        collector.capture(5, "int main() {\n  return 0;\n}\n")
+        collector.run("drain", success = false)
+        collector.capture(6, "int main() {\n  return 1;\n}\n")
+        runApi("serve") { process ->
+            awaitStartup(process)
+            runBlocking { awaitCondition { status(internal, "/health/ready") == 200 } }
+            collector.loseReceipt()
+            collector.run("drain")
+            collector.run("scan")
+            collector.ignore()
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    val first = client.edits("practice", limit = 2)
+                    val second = client.edits("practice", offset = requireNotNull(first.nextOffset))
+                    val observations = first.items + second.items
+                    assertEquals(listOf(240000L, 300000L, 360000L), observations.map { it.contestTimeMs })
+                    assertEquals(3, observations.map { it.id }.distinct().size)
+                    assertTrue(observations.all { it.observation?.gitTag == "capture-${it.observation?.batchId}" })
+                    assertEquals(2, client.activity("practice", problemId = "bridges").totals.edits)
+                    val file = client.files("practice").files.single()
+                    assertEquals(1, file.inferences.size)
+                    assertEquals(1, file.overrides.size)
+                }
+            }
+            browser(frontend, internal, external, "activity")
         }
     }
 
@@ -649,7 +698,7 @@ class ApiProcessTest {
                     assertTrue(client.contestStatus(contest).stagedGeneration != null)
                     val old = client.timeline(contest).generationId
                     client.submitEdits(contest, "new", batch)
-                    val ignore = MappingWrite("2", "A.cpp", MappingAction.IGNORE, author = "Ada", fromMs = 300000, untilMs = 400000)
+                    val ignore = Json.decodeFromString<MappingWrite>(requireNotNull(javaClass.getResource("/contracts/v1/mapping-write.json")).readText())
                     val infer = MappingWrite("2", "A.cpp", MappingAction.INFER, method = "filename", algorithmVersion = "v1", configHash = "config1", evidence = listOf("A.cpp"))
                     val revision = client.mapFile(contest, "ignore", ignore)
                     assertEquals(revision, client.mapFile(contest, "ignore", ignore))

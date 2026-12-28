@@ -95,6 +95,10 @@ val e2eTest = tasks.register<Test>("e2eTest") {
     useJUnitPlatform { includeTags("browser") }
     dependsOn(tasks.installDist, ":katalyzer:installDist", ":icat:bundle", ":icat:installBrowser")
     val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
+    dependsOn(":code-analyzer:installDist")
+    val analyzerHome = rootProject.file("code-analyzer/build/install/code-analyzer")
+    inputs.dir(analyzerHome)
+    systemProperty("analyzer.home", analyzerHome)
     val frontend = rootProject.file("icat")
     inputs.dir(workerHome)
     inputs.dir(frontend.resolve("e2e"))

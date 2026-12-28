@@ -48,7 +48,7 @@ function Decision({ file }: { file: Model["FileView"] }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState<{ url: string; body: string }>();
-  async function save(action: "ASSIGN" | "IGNORE" | "CLEAR") {
+  function save(action: "ASSIGN" | "IGNORE" | "CLEAR") {
     const decision: Model["MappingWrite"] = {
       teamId: file.teamId,
       path: file.path,
@@ -58,13 +58,15 @@ function Decision({ file }: { file: Model["FileView"] }) {
       fromMs: from ? Number(from) * 1000 : null,
       untilMs: until ? Number(until) * 1000 : null,
     };
-    const payload = retry ?? {
+    return send({
       url:
         base(id) +
         "/file-mappings/" +
         Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
       body: JSON.stringify(decision),
-    };
+    });
+  }
+  async function send(payload: { url: string; body: string }) {
     setError("");
     setBusy(true);
     try {
@@ -153,7 +155,7 @@ function Decision({ file }: { file: Model["FileView"] }) {
         </Button>
         {error && <span role="alert">{error}</span>}
         {retry && (
-          <Button disabled={busy} onClick={() => void save("CLEAR")}>
+          <Button disabled={busy} onClick={() => void send(retry)}>
             Retry
           </Button>
         )}
@@ -272,7 +274,7 @@ export function Files() {
                   "Unclassified"
                 )}
               </strong>
-              {manual && "Manual"}
+              {manual && <span>Manual</span>}
               <time>{clock(file.latest.contestTimeMs)}</time>
               {edit.deleted ? "Deleted" : edit.lineCount + " lines"}
             </div>

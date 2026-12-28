@@ -521,6 +521,8 @@ Compute aggregates on demand from observations, effective mappings and contest d
 | `GET /problems/{problemId}/activity` | Teams editing, submitting and solving the problem, with per-team details |
 | `GET /timeline` | Contest-wide chronological observations, filterable by team, problem and contest-time interval |
 
+The API returns nonempty buckets aligned to contest start. Count each visible submission once at submission time using its current result. The timeline retains the individual transitions. Resolve the file assignment at each edit time. Exclude ignored observations from aggregates and retain them for inspection in the raw history.
+
 Count distinct editing teams in a bucket independently from edits and changed lines. The legacy [activity query](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/www/activity_data_source.php#L42-L56) counts teams even though [CodeActivity.php](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/www/api/CodeActivity.php) calls the result `num_edited_lines`. Do not infer development time from gaps between edits as a general metric. Preserve legacy estimates only for compatibility where required.
 
 ### Historical interpretation
@@ -560,10 +562,11 @@ M3.3 defines the following [v1 frames](../api-model/src/main/kotlin/org/icpclive
 | `submission`, `submission-removed` | Replace the run from `data` or remove `submissionId`. Metadata changes can hide or reveal submissions. |
 | `commentary` | Replace by `data.id`. Apply internal priority edits, corrections, retractions and restorations in revision order. |
 | `scoreboard` | Invalidate the scoreboard. The frame identifies the generation, revision and worker input position covered by the snapshot. |
-| `edits` | Invalidate timelines. The batch receipt identifies the collection source, batch ID and observation count. |
+| `edits` | Invalidate timelines, files and activity. The batch receipt identifies the collection source, batch ID and observation count. |
+| `file-mapping` | Invalidate the file identified by `teamId` and `path` and all affected activity and timelines. |
 | `workers` | Refresh the worker directory after a session, received position or checkpoint changes. Check heartbeat freshness through the directory. Timestamp-only heartbeats generate no events. |
 
-The initial activation transaction records the visible snapshot after reconciliation. Subsequent input batches record the final visible changes to each affected run. Fetch submission history separately for intermediate revisions. Refresh affected timelines, including those for the current generation after activation. File mapping events follow in M6.
+The initial activation transaction records the visible snapshot after reconciliation. Subsequent input batches record the final visible changes to each affected run. Fetch submission history separately for intermediate revisions. Refresh affected timelines, including those for the current generation after activation. For a `file-mapping` event, refresh both the former and new problem views. iCAT invalidates all open activity, timeline and file queries because the changed path may affect multiple historical intervals.
 
 ### Connecting and reconnecting
 

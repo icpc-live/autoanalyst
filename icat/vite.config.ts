@@ -4,6 +4,14 @@ export default defineConfig({
   build: {
     outDir: "build/dist",
     rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (id.includes("/node_modules/zrender/")) return "zrender";
+          if (id.includes("/node_modules/flexlayout-react/"))
+            return "workspace";
+        },
+      },
       onwarn(warning, warn) {
         if (
           warning.code !== "MODULE_LEVEL_DIRECTIVE" ||

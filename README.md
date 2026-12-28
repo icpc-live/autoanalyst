@@ -245,7 +245,13 @@ The collector retains configured source extensions and timestamp evidence from a
 
 Send [a batch](api/src/test/resources/contracts/v1/edit-batch.json) to `PUT /api/v1/contests/practice/edit-batches/{batchId}` on the internal listener. Reuse the source, batch ID and identical body on retry. A changed payload returns 409. Team and problem references use visible IDs. Paths are relative and unique per team in a batch. The optional `inferredProblemId` seeds attribution for clients without a separate inference step.
 
-Read `GET /api/v1/contests/practice/timeline?teamId=2&problemId=bridges` for edits, submission transitions and latest commentary. Optional `fromMs` is inclusive and `untilMs` exclusive. Add `includeRetracted=true` for withdrawn messages. Re-read after an `edits` invalidation. The activity view counts observed edits and distinct teams. The legacy `/edit_activity/{id}` estimate of minutes is retired. Consumers requiring that estimate must migrate separately.
+Read `GET /api/v1/contests/practice/timeline?teamId=2&problemId=bridges` for edits, submission transitions and latest commentary. Optional `fromMs` is inclusive and `untilMs` exclusive. Add `includeRetracted=true` for withdrawn messages. Use `GET /edits` for individual observations, passing `nextOffset` back as `offset` to continue. Refresh affected views after an `edits` or `file-mapping` event.
+
+In iCAT, open **Activity** to filter by team, group, problem and time. Zoom with the slider or mouse wheel, then click a bar or submission marker to inspect an interval. The view keeps its zoom as edits or mappings change. Open a file to review its inferred and manual assignments.
+
+The contest resources `GET /activity`, `GET /teams/{teamId}/activity` and `GET /problems/{problemId}/activity` accept `groupId`, `fromMs`, `untilMs` and `bucketMs` (default 60000, minimum 1000). Each nonempty bucket counts distinct editing teams, edits and lines separately. A submission contributes its current visible result once at submission time. Ignored edits remain in raw history and are excluded from activity totals.
+
+The legacy `/edit_activity/{id}` estimate of minutes is retired. Consumers requiring that estimate must migrate separately.
 
 ### Revise file mappings
 
@@ -348,7 +354,7 @@ The [local replay fixture](tests/e2e/contest.ndjson) contains 17 CLICS events fr
 | 7 | South (Foxes) | 102 | Accepted, first solve |
 | 12 | North (Owls) | 103 | Accepted |
 
-South finishes first with 7 penalty minutes. North finishes second with 32, including 20 minutes for the wrong answer. The fixture contains only contest events. The browser scenario adds edit activity and an analyst note separately.
+South finishes first with 7 penalty minutes. North finishes second with 32, including 20 minutes for the wrong answer. The fixture contains only contest events. The first browser scenario adds a seeded edit and an analyst note. A second scenario uses temporary team files and a local Git repository to check capture during an API outage, retry after a lost acknowledgement, rescans, time-scoped overrides and live chart updates.
 
 ## License
 

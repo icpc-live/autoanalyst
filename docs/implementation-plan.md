@@ -122,7 +122,7 @@ M5.3 separates read-only views, note editing and seeded activity.
 - [x] **M6.1** Implement Kotlin capture for local directories and CDS backups with native Git, team isolation, capture manifests and simulation from recorded history. Test failed fetches, paths, timestamps and autosaves without content changes.
 - [x] **M6.2** Process immutable commit pairs independently of capture. Submit idempotent edit batches. Resume from the last acknowledgement after an outage and verify a standalone rescan cannot double-count edits.
 - [x] **M6.3** Port the inference precedence with reference examples. Support later inference revisions, time-scoped assign, ignore and clear operations through the API, CLI and iCAT. Keep evidence and manual history separate.
-- [ ] **M6.4** Complete file views, activity buckets, timeline filters and interactive ECharts. Invalidate old and new assignments while retaining chart zoom. Repeat the M4 rebuild checks with edits and overrides arriving during staging.
+- [x] **M6.4** Complete file views, activity buckets, timeline filters and interactive ECharts. Invalidate old and new assignments while retaining chart zoom. Repeat the M4 rebuild checks with edits and overrides arriving during staging.
 
 **Verify** with a second end-to-end case using real captured files. Take the API offline, collect more commits, reconnect and retry a lost acknowledgement. Confirm each edit appears once and clearing an override reveals the latest applicable inference.
 
@@ -135,6 +135,8 @@ M5.3 separates read-only views, note editing and seeded activity.
 **M6.3 verification.** The filename precedence tests and `:icat:check` passed. The packaged HTTP test submitted an edit and decisions during staging, checked interval boundaries, duplicate and conflicting requests, revision histories, ignored activity, assignment and clearing after later inference. The CLI and Chromium workflow are exercised in M6.4.
 
 **M6.4a verification.** The packaged API tests checked visible verdict counts, distinct teams, lines added, filtered team and problem resources, empty group selection, invalid bucket widths, edit pagination and the staged replacement scenario.
+
+**M6.4 verification.** JDK 21 `./gradlew --offline --warning-mode=fail clean :icat:format build` passed with 39 JVM unit tests, 54 integration tests, 2 Chromium scenarios, the OpenAPI export and 8 frontend tests. The packaged analyzer captured three edits across an API outage. A proxy returned HTTP 503 after a successful write. Restart and rescan left exactly three observations. Chromium verified live reassignment, preserved chart zoom and interval selection, clearing a time-scoped override, and timeline filters. The optional live-v3 composite check was skipped because the adapter and pin are unchanged.
 
 ## M7 — Complete analysis and rehearse deployment
 

@@ -1,3 +1,4 @@
+import { Activity } from "./Activity";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { base, request, segment, type Model } from "./api";
@@ -90,6 +91,7 @@ export function Edits({ filter }: { filter: Filter }) {
   return (
     <>
       <h2>Editing activity</h2>
+      <Activity filters={filter} />
       {timeline.error?.message}
       {rows && (
         <>
@@ -142,6 +144,49 @@ export function Timeline({ edits = false }: { edits?: boolean }) {
             </option>
           ))}
         </select>
+        <select
+          aria-label="Group"
+          value={filters.groupId ?? ""}
+          onChange={(e) => change("groupId", e.target.value)}
+        >
+          <option value="">All groups</option>
+          {view.contest?.groups.map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+        {["fromMs", "untilMs"].map((key, i) => (
+          <label key={key}>
+            {i ? "Until" : "From"}{" "}
+            <input
+              type="number"
+              aria-label={i ? "Until minute" : "From minute"}
+              placeholder="min"
+              style={{ width: 74 }}
+              value={filters[key] ? Number(filters[key]) / 60000 : ""}
+              onChange={(e) =>
+                change(
+                  key,
+                  e.target.value
+                    ? String(Math.round(Number(e.target.value) * 60000))
+                    : "",
+                )
+              }
+            />
+          </label>
+        ))}
+        {edits && (
+          <select
+            aria-label="Bucket width"
+            value={filters.bucketMs ?? "60000"}
+            onChange={(e) => change("bucketMs", e.target.value)}
+          >
+            <option value="60000">1 minute</option>
+            <option value="300000">5 minutes</option>
+            <option value="900000">15 minutes</option>
+          </select>
+        )}
         {!edits && (
           <label>
             <input
@@ -156,6 +201,7 @@ export function Timeline({ edits = false }: { edits?: boolean }) {
         )}
       </div>
       {timeline.error?.message}
+      {edits && <Activity filters={filters} />}
       {timeline.data && (
         <Events items={timeline.data.filter((t) => !edits || t.observation)} />
       )}
