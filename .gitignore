@@ -3,3 +3,5 @@
 build/
 .idea/
 .DS_Store
+icat/node_modules/
+icat/test-results/

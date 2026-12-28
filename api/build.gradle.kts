@@ -75,7 +75,10 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     description = "Run PostgreSQL and packaged API tests."
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    useJUnitPlatform { includeTags("integration") }
+    useJUnitPlatform {
+        includeTags("integration")
+        excludeTags("spec", "browser")
+    }
     dependsOn(tasks.installDist, ":katalyzer:installDist")
     val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
     inputs.dir(workerHome)
@@ -86,4 +89,15 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 
 tasks.check {
     dependsOn(integrationTest)
+}
+
+tasks.register<Test>("exportOpenApi") {
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("spec") }
+    dependsOn(tasks.installDist)
+    val spec = layout.buildDirectory.file("openapi.json")
+    outputs.file(spec)
+    systemProperty("spec.output", spec.get().asFile)
+    systemProperty("api.home", tasks.installDist.get().destinationDir)
 }

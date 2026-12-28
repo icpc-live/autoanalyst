@@ -34,6 +34,7 @@ internal data class ApiConfig(
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
     val database: DatabaseConfig,
     val requiredWorkers: List<String> = emptyList(),
+    val icatDirectory: Path? = null,
     val ingestion: IngestionConfig? = null,
     val synchronization: SynchronizationConfig = SynchronizationConfig(),
 )
@@ -100,5 +101,12 @@ internal fun loadConfiguration(directory: Path): Configuration {
         if (content.isBlank()) throw ConfigError("$apiFile: database.passwordFile is empty")
         Secret(content)
     }
-    return Configuration(common, api.copy(database = database), password, api.ingestion?.load(apiFile))
+    val icat = api.icatDirectory?.let {
+        val directory = root.resolve(it).normalize()
+        if (!Files.isRegularFile(directory.resolve("index.html"))) {
+            throw ConfigError("$apiFile: icatDirectory must contain index.html")
+        }
+        directory
+    }
+    return Configuration(common, api.copy(database = database, icatDirectory = icat), password, api.ingestion?.load(apiFile))
 }

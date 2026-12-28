@@ -9,8 +9,10 @@ import io.ktor.server.application.ApplicationStopped
 import io.ktor.server.application.install
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.content.staticFiles
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -61,6 +63,15 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
         install(ContentNegotiation) { json(Json) }
         routing {
             contestApi(config.common.contestId, database, store, config.api.requiredWorkers)
+            config.api.icatDirectory?.toFile()?.let { directory ->
+                staticFiles("/icat/assets", directory.resolve("assets"))
+                val root = "/icat/contests/{contestId}"
+                val pages = listOf("status", "scoreboard", "commentary", "timeline", "activity", "teams", "problems", "submissions")
+                val details = listOf("teams", "problems", "submissions", "commentary").map { "$it/{id}" }
+                for (path in listOf(root, "$root/") + (pages + details).map { "$root/$it" }) {
+                    get(path) { call.respondFile(directory.resolve("index.html")) }
+                }
+            }
             get("/health/live") {
                 call.respondText("live", ContentType.Text.Plain)
             }

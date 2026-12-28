@@ -64,8 +64,19 @@ class ApiProcessTest {
         val (internal, external) = ports()
         val db = TestDatabase(empty = true)
         configure(internal, external, db)
+        val site = directory.resolve("site").createDirectories()
+        site.resolve("index.html").writeText("iCAT")
+        site.resolve("assets").createDirectories().resolve("app.js").writeText("app()")
+        api.appendText("\nicatDirectory: site")
         runApi("serve") { process ->
             awaitStartup(process)
+            for (path in listOf("/icat/contests/practice/", "/icat/contests/practice/status", "/icat/assets/app.js")) {
+                assertEquals(200, status(internal, path))
+                assertEquals(404, status(external, path))
+            }
+            for (path in listOf("/icat/contests/practice/app.js", "/icat/assets/missing.js", "/api/v1/missing", "/icat/api/teams")) {
+                assertEquals(404, status(internal, path))
+            }
             assertEquals(200, status(internal, "/health/live"))
             assertEquals(200, status(internal, "/health/ready"))
             for (path in listOf("/health/live", "/health/ready", "/api/v1/contests/practice/state", "/swagger")) {
@@ -88,6 +99,18 @@ class ApiProcessTest {
             }
             process.destroy()
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    @Tag("spec")
+    fun exportOpenApi() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        runApi("serve") { process ->
+            awaitStartup(process)
+            val url = java.net.URI("http://127.0.0.1:$internal/api/v1/openapi.json").toURL()
+            Path.of(System.getProperty("spec.output")).writeText(url.readText())
         }
     }
 

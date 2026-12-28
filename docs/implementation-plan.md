@@ -81,7 +81,7 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 ## M5 — Restore the iCAT analyst workflow
 
-- [ ] **M5.1** Add React, strict TypeScript, Vite, React Router, Mantine and the Gradle Node build. Generate and commit API types. Configure the development proxy and production static serving under `/icat/`. Check direct navigation, unknown API routes and missing assets.
+- [x] **M5.1** Add React, strict TypeScript, Vite, React Router, Mantine and the Gradle Node build. Generate and commit API types. Configure the development proxy and production static serving under `/icat/`. Check direct navigation, unknown API routes and missing assets.
 - [ ] **M5.2** Implement the shared per-tab synchronizer, Zustand state, applied cursor and TanStack Query invalidations. Test reconnect, reload from zero, late responses, generation replacement, historical notification suppression and persistent connection warnings.
 - [ ] **M5.3** Build scoreboard, team, problem, submission, commentary, note editing and status views. Implement the edit-batch API and seed one observation through HTTP. Show filtered activity and the contest timeline. Resolve the [legacy scoreboard and activity callers](autoanalyst-api-design.md#compatibility-and-design-limits) explicitly.
 - [ ] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
@@ -102,6 +102,8 @@ Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three review
 | M5.5 | Run Chromium against packaged services and PostgreSQL on the reference contest. Add the scenario to the root build and CI with failure traces. | South ranks first with 7 minutes and North second with 32. Verify three submissions, both solves, the wrong answer, one edit and a live analyst note. Keep the rejected-submission commentary assertion with the rule port in M7.1. |
 
 **Verify** first solve, WA/AC history, penalties, navigation and seeded activity in Chromium. Submit an analyst note in iCAT and observe it through live NDJSON and both commentary reads. Pause one panel while a second continues updating from the same connection.
+
+**M5.1 verification.** The packaged API test checks the internal status path, static assets, listener isolation and missing routes. `:icat:build` checks the Vite proxy, status fixture, strict types, style and OpenAPI freshness. `:api:integrationTest` ran independently before adding the frontend build.
 
 ## M6 — Collect and attribute real edits
 

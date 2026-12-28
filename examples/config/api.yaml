@@ -6,6 +6,8 @@ external:
   port: 8099
 shutdownGracePeriod: 30s
 requiredWorkers: [main]
+# Optional path to the built iCAT directory, relative to this file or absolute.
+# icatDirectory: /opt/autoanalyst/icat
 
 database:
   host: 127.0.0.1

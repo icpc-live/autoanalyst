@@ -1,0 +1,96 @@
+.shell {
+  --border: var(--mantine-color-default-border);
+  --muted: var(--mantine-color-dimmed);
+  --accent: light-dark(#414cc6, #a6b1ff);
+  --surface: var(--mantine-color-body);
+  --wash: light-dark(#f4f6fa, #17191d);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  background: var(--wash);
+}
+.shell header,
+.shell header strong,
+.shell nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.shell header {
+  padding: 0 18px;
+  min-height: 52px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: auto;
+}
+.shell header strong {
+  font-size: 20px;
+  gap: 6px;
+  letter-spacing: -0.6px;
+  color: var(--accent);
+}
+.shell nav {
+  flex: 1;
+  align-self: stretch;
+}
+.shell a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.shell a:hover {
+  text-decoration: underline;
+}
+.shell nav a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  height: 100%;
+  font-weight: 550;
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+}
+.shell nav a:global(.active),
+.shell nav a:hover {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.shell main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.shell section {
+  margin: 18px auto;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-width: 1100px;
+  width: calc(100% - 36px);
+}
+.shell h1 {
+  margin: 0 0 14px;
+  font-size: 22px;
+  letter-spacing: -0.5px;
+}
+.shell h2 {
+  font-size: 16px;
+  margin: 16px 0 8px;
+}
+.shell dl {
+  display: grid;
+  grid-template-columns: max-content auto;
+  gap: 10px 24px;
+}
+.shell dd {
+  margin: 0;
+  font-weight: 550;
+}
+.shell dt {
+  color: var(--muted);
+}

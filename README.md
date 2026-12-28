@@ -13,6 +13,12 @@ The AutoAnalyst API ingests a contest through live-v3, stores its history in Pos
 - [Repository guide](AGENTS.md) describes the development workflow.
 - [Recovery runbook](docs/generation-recovery.md) covers a runaway rule or oversized generation.
 
+## iCAT
+
+Run `./gradlew :icat:build`. Set `icatDirectory` in `api.yaml` to the absolute path of `icat/build/dist` (or a copy containing only these public files). Open `http://127.0.0.1:8100/icat/contests/practice/status` with the configured contest ID. Leave the setting out to run the API alone.
+
+For development, use `./gradlew :icat:npmInstall` and `sh icat/node.sh run dev`. Open the same path on the Vite port. Set `ICAT_API` to change the proxy target from `http://127.0.0.1:8100`. The build downloads checksum-pinned Node 22.22.0 with npm 10.9.4 on macOS or Linux. `./gradlew generateApiTypes` exports OpenAPI from a disposable API process and replaces `icat/src/generated.d.ts`. Review and commit this file. `./gradlew :icat:checkApiTypes` compares without writing. Backend tasks such as `:api:test` need no Node installation.
+
 ## Build
 
 Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository root.
