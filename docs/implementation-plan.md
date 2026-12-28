@@ -126,6 +126,8 @@ M5.3 separates read-only views, note editing and seeded activity.
 
 **Verify** with a second end-to-end case using real captured files. Take the API offline, collect more commits, reconnect and retry a lost acknowledgement. Confirm each edit appears once and clearing an override reveals the latest applicable inference.
 
+**M6.1a verification.** `:code-analyzer:test` and `:code-analyzer:installDist` passed with a temporary native Git repository. The local capture test covers nested names, symlink exclusion, unchanged content and timestamp changes.
+
 ## M7 — Complete analysis and rehearse deployment
 
 - [ ] **M7.1** Port remaining contest transitions, all-problems and all-teams milestones and rejected-submission rules. Compare against legacy examples. Run source-dependent work in an optional process using privileged API reads and PostgreSQL artifacts. Test `SmallFixAfterAccepted` reuse with changed predecessor, verdict, content, unavailable files and completed negative results.

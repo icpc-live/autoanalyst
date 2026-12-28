@@ -1,5 +1,5 @@
 rootProject.name = "autoanalyst"
-include("icat", "api", "api-model", "api-client", "config", "katalyzer", "live-v3-adapter")
+include("code-analyzer", "icat", "api", "api-model", "api-client", "config", "katalyzer", "live-v3-adapter")
 
 providers.gradleProperty("liveV3Path").orNull?.let { checkout ->
     includeBuild(checkout) {
