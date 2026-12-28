@@ -33,12 +33,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.ActivityReport
 import org.icpclive.autoanalyst.model.v1.AnalysisFrame
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.ContestState
 import org.icpclive.autoanalyst.model.v1.EditBatch
+import org.icpclive.autoanalyst.model.v1.EditPage
 import org.icpclive.autoanalyst.model.v1.EditReceipt
 import org.icpclive.autoanalyst.model.v1.FileDirectory
 import org.icpclive.autoanalyst.model.v1.Generation
@@ -109,6 +111,23 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
 
     suspend fun contestState(contestId: String): ContestState = http.get { contestPath(contestId, "state") }.checked().body()
+
+    suspend fun activity(contestId: String, teamId: String? = null, problemId: String? = null, groupId: String? = null, bucketMs: Long = 60000): ActivityReport = http.get {
+        when {
+            teamId != null -> contestPath(contestId, "teams", teamId, "activity")
+            problemId != null -> contestPath(contestId, "problems", problemId, "activity")
+            else -> contestPath(contestId, "activity")
+        }
+        if (teamId != null) parameter("problemId", problemId)
+        parameter("groupId", groupId)
+        parameter("bucketMs", bucketMs)
+    }.checked().body()
+
+    suspend fun edits(contestId: String, offset: Int = 0, limit: Int = 100): EditPage = http.get {
+        contestPath(contestId, "edits")
+        parameter("offset", offset)
+        parameter("limit", limit)
+    }.checked().body()
 
     suspend fun mapFile(contestId: String, id: String, write: MappingWrite): MappingRevision = http.put {
         contestPath(contestId, "file-mappings", id)

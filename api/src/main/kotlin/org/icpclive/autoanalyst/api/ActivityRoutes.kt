@@ -15,7 +15,9 @@ import io.ktor.server.routing.openapi.describe
 import io.ktor.server.routing.put
 import io.ktor.utils.io.ExperimentalKtorApi
 import org.icpclive.autoanalyst.model.ApiError
+import org.icpclive.autoanalyst.model.v1.ActivityReport
 import org.icpclive.autoanalyst.model.v1.EditBatch
+import org.icpclive.autoanalyst.model.v1.EditPage
 import org.icpclive.autoanalyst.model.v1.EditReceipt
 import org.icpclive.autoanalyst.model.v1.FileDirectory
 import org.icpclive.autoanalyst.model.v1.MappingRevision
@@ -53,11 +55,11 @@ private fun RoutingCall.filters(): TimelineFilter {
     val from = time("fromMs") ?: Long.MIN_VALUE
     val until = time("untilMs") ?: Long.MAX_VALUE
     if (from >= until) throw InvalidActivity()
-    return TimelineFilter(value("teamId"), value("problemId"), from, until, flag("includeRetracted"))
+    return TimelineFilter(value("teamId"), value("problemId"), from, until, flag("includeRetracted"), value("groupId"), path = value("path"))
 }
 
 @OptIn(ExperimentalKtorApi::class)
-private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boolean) {
+private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boolean, dimension: String? = null) {
     val mapping = T::class == MappingRevision::class
     parameters {
         path("contestId") {
@@ -70,8 +72,27 @@ private inline fun <reified T : Any> Operation.Builder.activitySpec(write: Boole
                 required = true
             }
         } else {
-            query("teamId") { schema = jsonSchema<String>() }
-            query("problemId") { schema = jsonSchema<String>() }
+            for (name in listOf("teamId", "problemId", "groupId")) {
+                if (name == dimension) {
+                    path(name) {
+                        schema = jsonSchema<String>()
+                        required = true
+                    }
+                } else {
+                    query(name) { schema = jsonSchema<String>() }
+                }
+            }
+            if (T::class == ActivityReport::class) {
+                query("bucketMs") {
+                    schema = jsonSchema<Long>()
+                    description = "Width in milliseconds, minimum 1000, default 60000"
+                }
+            }
+            if (T::class == EditPage::class) {
+                query("path") { schema = jsonSchema<String>() }
+                query("offset") { schema = jsonSchema<Int>() }
+                query("limit") { schema = jsonSchema<Int>() }
+            }
             query("fromMs") {
                 schema = jsonSchema<Long>()
                 description = "Inclusive contest time"
@@ -150,17 +171,48 @@ internal fun Route.activityRoutes(contest: String, progress: Progress, active: A
             val at = call.time("atMs")
             val unknown = call.flag("unclassified")
             val manual = call.flag("overridden")
-            return@activity { files(filter, at, unknown, manual) }
+            return@activity { files(scope(filter), at, unknown, manual) }
         }
     }.describe {
         operationId = "files"
         summary = "Read mappings at atMs or the latest edit, including both revision histories"
         activitySpec<FileDirectory>(false)
     }
+    get("/edits") {
+        call.activity<EditPage>(contest, progress, active) {
+            val filter = call.filters()
+            val offset = call.time("offset") ?: 0
+            val limit = call.time("limit") ?: 100
+            return@activity { edits(scope(filter), offset, limit) }
+        }
+    }.describe {
+        operationId = "edits"
+        summary = "Page through file observations by contest time and ID"
+        activitySpec<EditPage>(false)
+    }
+
+    for ((url, dimension, operation) in listOf(
+        Triple("/activity", null, "activity"),
+        Triple("/teams/{teamId}/activity", "teamId", "teamActivity"),
+        Triple("/problems/{problemId}/activity", "problemId", "problemActivity"),
+    )) {
+        get(url) {
+            call.activity<ActivityReport>(contest, progress, active) {
+                val filter = call.filters()
+                val selected = filter.copy(teamId = call.pathParameters["teamId"] ?: filter.teamId, problemId = call.pathParameters["problemId"] ?: filter.problemId)
+                val width = call.time("bucketMs") ?: 60000
+                return@activity { activity(scope(selected), width) }
+            }
+        }.describe {
+            operationId = operation
+            summary = "Summarize edits and visible submissions by bucket and team/problem pair"
+            activitySpec<ActivityReport>(false, dimension)
+        }
+    }
     get("/timeline") {
         call.activity<Timeline>(contest, progress, active) {
             val filter = call.filters()
-            return@activity { timeline(filter) }
+            return@activity { timeline(scope(filter)) }
         }
     }.describe {
         operationId = "timeline"

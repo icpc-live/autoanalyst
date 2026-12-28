@@ -42,6 +42,7 @@ internal fun ActiveContest.View.record(batchId: String, batch: EditBatch): EditR
     val metadata = state().contest
     val identities = mutableSetOf<Pair<String, String>>()
     for (edit in batch.edits) {
+        if (edit.modifiedAt.epochSeconds !in -9007199254740L..9007199254740L) throw InvalidActivity()
         if (edit.path.isBlank() || edit.path.split('/').any { it.isEmpty() || it == "." || it == ".." } || '\\' in edit.path ||
             edit.fileSizeBytes !in 0L..9007199254740991L || minOf(edit.lineCount, edit.linesAdded, edit.linesRemoved) < 0 ||
             !identities.add(edit.teamId to edit.path) || metadata.teams.none { it.id == edit.teamId } ||
@@ -54,8 +55,14 @@ internal fun ActiveContest.View.record(batchId: String, batch: EditBatch): EditR
     return receipt
 }
 
-internal data class TimelineFilter(val teamId: String?, val problemId: String?, val from: Long, val until: Long, val withdrawn: Boolean) {
-    fun matches(team: String, problem: String?) = (teamId == null || teamId == team) && (problemId == null || problemId == problem)
+internal data class TimelineFilter(val teamId: String?, val problemId: String?, val from: Long, val until: Long, val withdrawn: Boolean, val groupId: String? = null, val members: Set<String>? = null, val path: String? = null) {
+    fun matches(team: String, problem: String?) = (members == null || team in members) && (teamId == null || teamId == team) && (problemId == null || problemId == problem)
+}
+
+internal fun ActiveContest.View.scope(filter: TimelineFilter): TimelineFilter {
+    if (filter.groupId == null) return filter
+    val members = state().contest.teams.filter { filter.groupId in it.groupIds }.map { it.id }.toSet()
+    return filter.copy(members = members)
 }
 
 internal fun ActiveContest.View.observations(filter: TimelineFilter, decisions: Map<Pair<String, String>, List<MappingRevision>> = mappings()): List<TimelineItem> {
@@ -75,7 +82,7 @@ internal fun ActiveContest.View.observations(filter: TimelineFilter, decisions: 
                 Triple(row.getString(1), Json.decodeFromString<EditBatch>(row.getString(2)), Instant.fromEpochMilliseconds(row.getTimestamp(3).time))
             }.forEach { (id, batch, recorded) ->
                 batch.edits.forEachIndexed { index, edit ->
-                    if (edit.teamId !in teams) return@forEachIndexed
+                    if (edit.teamId !in teams || (filter.path != null && edit.path != filter.path)) return@forEachIndexed
                     val time = (edit.modifiedAt - start).inWholeMilliseconds
                     if (time !in filter.from until filter.until) return@forEachIndexed
                     val attribution = decisions[edit.teamId to edit.path].orEmpty().resolve(edit, time)
@@ -107,6 +114,7 @@ internal fun ActiveContest.View.timeline(filter: TimelineFilter): Timeline {
         }
     for (item in commentary().list(filter.withdrawn)) {
         val c = item.content
+        if (filter.members != null && c.teamIds.none { it in filter.members }) continue
         if ((filter.teamId == null || filter.teamId in c.teamIds) && (filter.problemId == null || filter.problemId in c.problemIds)) {
             items.add(TimelineItem("commentary:${item.id}", c.contestTimeMs, item.recordedAt, commentary = item))
         }

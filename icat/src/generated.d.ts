@@ -181,6 +181,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contests/{contestId}/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page through file observations by contest time and ID */
+        get: operations["edits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize edits and visible submissions by bucket and team/problem pair */
+        get: operations["activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/teams/{teamId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize edits and visible submissions by bucket and team/problem pair */
+        get: operations["teamActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Visible contest teams */
+        get: operations["listTeams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/problems/{problemId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Summarize edits and visible submissions by bucket and team/problem pair */
+        get: operations["problemActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Visible contest problems in ordinal order */
+        get: operations["listProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/contests/{contestId}/timeline": {
         parameters: {
             query?: never;
@@ -207,40 +309,6 @@ export interface paths {
         };
         /** Active generation and effective metadata */
         get: operations["getActiveContest"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/contests/{contestId}/teams": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Visible contest teams */
-        get: operations["listTeams"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/contests/{contestId}/problems": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Visible contest problems in ordinal order */
-        get: operations["listProblems"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1030,6 +1098,46 @@ export interface components {
             generationId: number;
             files: components["schemas"]["FileView"][];
         };
+        /** EditPage */
+        EditPage: {
+            generationId: number;
+            items: components["schemas"]["TimelineItem"][];
+            nextOffset?: number | null;
+        };
+        /** ActivityCounts */
+        ActivityCounts: {
+            activeTeams: number;
+            edits: number;
+            linesAdded: number;
+            linesRemoved: number;
+            submissions: number;
+            accepted: number;
+            rejected: number;
+            pending: number;
+            latestEditMs?: number | null;
+        };
+        /** ActivityBucket */
+        ActivityBucket: {
+            startMs: number;
+            counts: components["schemas"]["ActivityCounts"];
+            teamIds: string[];
+            submissionIds: string[];
+        };
+        /** ActivityCell */
+        ActivityCell: {
+            teamId: string;
+            problemId?: string | null;
+            counts: components["schemas"]["ActivityCounts"];
+            latestUnsolved: boolean;
+        };
+        /** ActivityReport */
+        ActivityReport: {
+            generationId: number;
+            bucketMs: number;
+            totals: components["schemas"]["ActivityCounts"];
+            buckets: components["schemas"]["ActivityBucket"][];
+            cells: components["schemas"]["ActivityCell"][];
+        };
         /** Timeline */
         Timeline: {
             generationId: number;
@@ -1700,6 +1808,7 @@ export interface operations {
             query?: {
                 teamId?: string;
                 problemId?: string;
+                groupId?: string;
                 /** @description Inclusive contest time */
                 fromMs?: number;
                 /** @description Exclusive contest time */
@@ -1754,11 +1863,329 @@ export interface operations {
             };
         };
     };
+    edits: {
+        parameters: {
+            query?: {
+                teamId?: string;
+                problemId?: string;
+                groupId?: string;
+                path?: string;
+                offset?: number;
+                limit?: number;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditPage"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    activity: {
+        parameters: {
+            query?: {
+                teamId?: string;
+                problemId?: string;
+                groupId?: string;
+                /** @description Width in milliseconds, minimum 1000, default 60000 */
+                bucketMs?: number;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityReport"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    teamActivity: {
+        parameters: {
+            query?: {
+                problemId?: string;
+                groupId?: string;
+                /** @description Width in milliseconds, minimum 1000, default 60000 */
+                bucketMs?: number;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityReport"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    listTeams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible contest teams */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for synchronization or first activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    problemActivity: {
+        parameters: {
+            query?: {
+                teamId?: string;
+                groupId?: string;
+                /** @description Width in milliseconds, minimum 1000, default 60000 */
+                bucketMs?: number;
+                /** @description Inclusive contest time */
+                fromMs?: number;
+                /** @description Exclusive contest time */
+                untilMs?: number;
+            };
+            header?: never;
+            path: {
+                contestId: string;
+                problemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityReport"];
+                };
+            };
+            /** @description Invalid batch or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    listProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible contest problems in ordinal order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"][];
+                };
+            };
+            /** @description Unknown contest */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Waiting for synchronization or first activation */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     timeline: {
         parameters: {
             query?: {
                 teamId?: string;
                 problemId?: string;
+                groupId?: string;
                 /** @description Inclusive contest time */
                 fromMs?: number;
                 /** @description Exclusive contest time */
@@ -1829,86 +2256,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContestState"];
-                };
-            };
-            /** @description Unknown contest */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Waiting for synchronization or first activation */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    listTeams: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                contestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Visible contest teams */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"][];
-                };
-            };
-            /** @description Unknown contest */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description Waiting for synchronization or first activation */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-        };
-    };
-    listProblems: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                contestId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Visible contest problems in ordinal order */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"][];
                 };
             };
             /** @description Unknown contest */

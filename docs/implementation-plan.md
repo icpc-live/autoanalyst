@@ -134,6 +134,8 @@ M5.3 separates read-only views, note editing and seeded activity.
 
 **M6.3 verification.** The filename precedence tests and `:icat:check` passed. The packaged HTTP test submitted an edit and decisions during staging, checked interval boundaries, duplicate and conflicting requests, revision histories, ignored activity, assignment and clearing after later inference. The CLI and Chromium workflow are exercised in M6.4.
 
+**M6.4a verification.** The packaged API tests checked visible verdict counts, distinct teams, lines added, filtered team and problem resources, empty group selection, invalid bucket widths, edit pagination and the staged replacement scenario.
+
 ## M7 — Complete analysis and rehearse deployment
 
 - [ ] **M7.1** Port remaining contest transitions, all-problems and all-teams milestones and rejected-submission rules. Compare against legacy examples. Run source-dependent work in an optional process using privileged API reads and PostgreSQL artifacts. Test `SmallFixAfterAccepted` reuse with changed predecessor, verdict, content, unavailable files and completed negative results.
