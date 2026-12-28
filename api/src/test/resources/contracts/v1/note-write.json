@@ -1,0 +1,9 @@
+{
+  "requestId": "analyst-1",
+  "author": "Ada",
+  "note": {
+    "message": "Watch #t2 on #pA",
+    "contestTimeMs": 435000,
+    "submissionIds": ["102"]
+  }
+}

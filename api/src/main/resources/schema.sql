@@ -110,3 +110,53 @@ CREATE TABLE public.worker_progress (
     FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session,
     FOREIGN KEY (contest_id, generation_id) REFERENCES public.generation
 );
+
+-- Serialize feed allocation through commit, separately from the generation
+-- and ownership locks. Only the first activation creates this contest row.
+CREATE TABLE public.commentary_stream (
+    contest_id text PRIMARY KEY REFERENCES public.contest,
+    through_sequence bigint NOT NULL DEFAULT 0 CHECK (through_sequence BETWEEN 0 AND 9007199254740991)
+);
+
+CREATE TABLE public.commentary (
+    contest_id text NOT NULL REFERENCES public.commentary_stream,
+    id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
+    rule_id text,
+    logical_key text,
+    subject text,
+    entered_feed_at timestamptz,
+    PRIMARY KEY (contest_id, id),
+    UNIQUE (contest_id, rule_id, logical_key),
+    CHECK ((rule_id IS NULL) = (logical_key IS NULL) AND (rule_id IS NULL) = (subject IS NULL))
+);
+
+CREATE INDEX commentary_subject ON public.commentary (contest_id, rule_id, subject);
+
+-- A revision with an external position is also an immutable feed entry.
+CREATE TABLE public.commentary_revision (
+    contest_id text NOT NULL,
+    commentary_id bigint NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    author text,
+    content jsonb NOT NULL,
+    external_sequence bigint CHECK (external_sequence > 0),
+    PRIMARY KEY (contest_id, commentary_id, revision),
+    FOREIGN KEY (contest_id, commentary_id) REFERENCES public.commentary,
+    UNIQUE (contest_id, external_sequence)
+);
+
+-- Retain the original response target even after subsequent edits and retries.
+CREATE TABLE public.note_request (
+    contest_id text NOT NULL,
+    request_id text NOT NULL,
+    target_id bigint,
+    request jsonb NOT NULL,
+    commentary_id bigint NOT NULL,
+    revision bigint NOT NULL,
+    PRIMARY KEY (contest_id, request_id),
+    FOREIGN KEY (contest_id, commentary_id, revision) REFERENCES public.commentary_revision
+);
+
+CREATE INDEX analysis_subject ON public.analysis_result
+    (contest_id, generation_id, rule_id, rule_version, config_hash, subject, sequence DESC);

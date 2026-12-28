@@ -308,7 +308,7 @@ The internal API accepts two independent operations. Each verifies the current s
 
 | Request | Meaning |
 |---|---|
-| `POST /generations/{g}/analysis` | Store [one successful evaluation](../api/src/test/resources/contracts/v1/analysis-write.json). The receipt identifies its sequence and subject. Candidates stay private. |
+| `POST /generations/{g}/analysis` | Store [one successful evaluation](../api/src/test/resources/contracts/v1/analysis-write.json). The receipt identifies its sequence and subject. Staged candidates stay private. A later live result updates its subject in the same transaction. |
 | `PUT /generations/{g}/workers/{workerId}/checkpoint` | Confirm [an inclusive range](../api/src/test/resources/contracts/v1/checkpoint-write.json) of completed inputs. The response is the [current progress](../api/src/test/resources/contracts/v1/worker-progress.json), including all remaining gaps. |
 
 An evaluation is unique within a contest and generation by input sequence, rule ID, algorithm version, configuration hash and subject. Store the original session as provenance. Dependencies currently reference input sequences through that evaluation. Identical retries succeed even after an authorized transfer. A conflicting payload for the same evaluation or an extra subject after completion returns HTTP 409. Later input positions can record new evaluations of the same subject.
@@ -331,7 +331,7 @@ The [rule engine](../katalyzer/src/main/kotlin/org/icpclive/autoanalyst/katalyze
 | `RankingChange` | A new verdict that changes solved status yields a transition under `submission:{id}:solved` or `submission:{id}:lost`. A verdict without a transition yields an empty result on the submission. |
 | `RankPredictor` | Evaluate `submission:{id}` on its first observation only when pending. Use live-v3's optimistic row for that team and normal rows for rivals. Skip projections for multiple pending attempts on one problem. At or after freeze, use the team's actual rank for a submission notice. A later judgement leaves the prediction alone. |
 
-Candidates carry stable team, problem and submission IDs, message references, priority, tags and the original tested time or submission time. The dependencies include the effective metadata position, prior submission revision when available, previous input head for the standings context and triggering input. Sequence references belong to the generation identified by the write. The API records the originating session. The resulting evaluations remain private until the commentary work in M3.2.
+Candidates carry stable team, problem and submission IDs, message references, priority, tags and the original tested time or submission time. The dependencies include the effective metadata position, prior submission revision when available, previous input head for the standings context and triggering input. Sequence references belong to the generation identified by the write. The API records the originating session. Consumers see reconciled commentary. The underlying evaluations remain internal.
 
 ### Subjects, outcomes and identity
 
@@ -365,6 +365,26 @@ Use the same evaluation machinery for new and historical inputs. There is no sep
 - A rank prediction made while a submission was pending can remain a correct historical observation after a WA. A replay containing only the WA cannot reconstruct the original prediction. Use retained history where available.
 - For `SmallFixAfterAccepted`, reuse requires the same accepted submission, relevant preceding incorrect attempt, verdicts, source contents and compatible algorithm and settings. Check that the preceding attempt is still the correct one. An unchanged source URL alone proves nothing. Missing files defer evaluation. A completed analysis finding a large diff is a valuable negative result.
 - A team genuinely led before a rejudgement. Keep the observed transition. A temporary lead created solely by out-of-order reconstruction must not escape staging.
+
+### Commentary revisions in M3.2
+
+Use the [internal commentary routes](../api/src/main/kotlin/org/icpclive/autoanalyst/api/CommentaryRoutes.kt) under `/api/v1/contests/{contestId}` after activation. While waiting for first activation these resources return HTTP 503. Each [revision](../api-model/src/main/kotlin/org/icpclive/autoanalyst/model/v1/Commentary.kt) carries its stable ID, revision number, recording time, original feed entry time, origin and complete content.
+
+| Internal request | Behavior |
+|---|---|
+| `GET /commentary` | Latest revision per visible identity in ID order. Use `includeRetracted=true` to include withdrawals. |
+| `GET /commentary/{id}` | Current revision, including the correction text for a withdrawn item. |
+| `GET /commentary/{id}/history` | All revisions in ascending order, including original wording. |
+| `POST /commentary` | Create a [human note](../api/src/test/resources/contracts/v1/note-write.json) with `requestId`, `author` and `note`. Omit `expectedRevision`. |
+| `PUT /commentary/{id}` | Require `expectedRevision` and a fresh `requestId`. Replace the complete note, explicitly send `note: null` to withdraw it, or replace a withdrawn note to restore it. |
+
+A request ID belongs to one contest. Retrying the same target and payload returns the original receipt. Reusing the ID for a different operation, editing a stale revision or attempting to edit a rule-owned item returns HTTP 409. Unknown contests and items return HTTP 404. Invalid writes return HTTP 400. Authors identify the editor of each human revision and are client-supplied.
+
+Notes accept canonical references and iCAT shorthand. Resolve `#t` by exact team ID and `#p` by unique problem label against visible metadata. Reject unknown or ambiguous references and invisible submission IDs. Keep canonical `message` and its iCAT rendering `analystMessage` together in [each revision](../api/src/test/resources/contracts/v1/note-content.json). Use canonical tokens where shorthand cannot round-trip. The human tag is assigned by the API.
+
+The [reconciler](../api/src/main/kotlin/org/icpclive/autoanalyst/api/Reconciliation.kt) uses the current rule version and settings to select outcomes. During first activation it takes the last evaluation by sequence for each rule and subject covered through the boundary. This eliminates intermediate claims before allocating IDs. Optional workers that finish later reconcile their prefix when their checkpoint reaches the boundary. A newer live evaluation for the same subject takes precedence. An empty completed result withdraws only the keys in its scope. Missing coverage leaves prior observations intact.
+
+The contest-scoped identity persists across revisions. A revision with an external position is also a durable feed entry. The API locks the contest's commentary counter after locking the generation and holds it through commit. It allocates a position for the first visible revision and subsequent public changes, including withdrawals and restorations. A priority or rendering change alone records an internal revision. Identical content adds no revision. Revision history, request receipts, position allocation and any activation or live result that caused them commit together. M3.3 adds the internal analysis feed and M3.4 exposes the external log over HTTP.
 
 ### External feed and corrections
 

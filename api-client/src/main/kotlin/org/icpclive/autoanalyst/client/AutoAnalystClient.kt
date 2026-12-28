@@ -35,8 +35,10 @@ import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.Commentary
 import org.icpclive.autoanalyst.model.v1.ContestState
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Problem
 import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.Run
@@ -108,6 +110,27 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     suspend fun submissionHistory(contestId: String, id: String): List<SubmissionRevision> = http.get { contestPath(contestId, "submissions", id, "history") }.checked().body()
 
     suspend fun activeScoreboard(contestId: String): Scoreboard = http.get { contestPath(contestId, "scoreboard") }.checked().body()
+
+    suspend fun commentary(contestId: String, includeRetracted: Boolean = false): List<Commentary> = http.get {
+        contestPath(contestId, "commentary")
+        if (includeRetracted) parameter("includeRetracted", true)
+    }.checked().body()
+
+    suspend fun commentaryItem(contestId: String, id: Long): Commentary = http.get { contestPath(contestId, "commentary", id.toString()) }.checked().body()
+
+    suspend fun commentaryHistory(contestId: String, id: Long): List<Commentary> = http.get { contestPath(contestId, "commentary", id.toString(), "history") }.checked().body()
+
+    suspend fun createNote(contestId: String, request: NoteWrite): Commentary = http.post {
+        contestPath(contestId, "commentary")
+        contentType(ContentType.Application.Json)
+        setBody(request)
+    }.checked().body()
+
+    suspend fun reviseNote(contestId: String, id: Long, request: NoteWrite): Commentary = http.put {
+        contestPath(contestId, "commentary", id.toString())
+        contentType(ContentType.Application.Json)
+        setBody(request)
+    }.checked().body()
 
     suspend fun workers(contestId: String): WorkerDirectory = http.get { contestPath(contestId, "workers") }.checked().body()
 

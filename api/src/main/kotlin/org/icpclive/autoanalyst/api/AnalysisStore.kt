@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.RuleAssignment
 import org.icpclive.autoanalyst.model.v1.RuleCompletion
@@ -39,16 +40,17 @@ internal fun Handle.progress(contest: String, generation: Long, head: Long, sess
 }
 
 internal class AnalysisStore(private val database: Database, private val contest: String) {
-    private fun Handle.head(generation: Long) = createQuery(
-        "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR SHARE",
-    ).bind("contest", contest).bind("id", generation).mapTo(Long::class.java).findOne().orElseThrow { ObsoleteGeneration() }
+    private fun Handle.lockGeneration(generation: Long) = createQuery(
+        "SELECT * FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR SHARE",
+    ).bind("contest", contest).bind("id", generation).map { row, _ -> row.generation() }.findOne().orElseThrow { ObsoleteGeneration() }
 
     suspend fun submit(generation: Long, write: AnalysisWrite): ResultRef = database.transaction { handle ->
         val session = handle.currentSession(contest, write.workerId, write.sessionId)
         val result = write.outcome
         val rule = result.rule
         if (rule !in session.rules) throw WorkerConflict()
-        if (!result.valid(handle.head(generation))) throw InvalidWorkerRequest()
+        val current = handle.lockGeneration(generation)
+        if (!result.valid(current.throughSequence)) throw InvalidWorkerRequest()
         val ref = ResultRef(result.sequence, result.subject)
         val previous = handle.createQuery(
             """
@@ -85,12 +87,16 @@ internal class AnalysisStore(private val database: Database, private val contest
         ).bind("contest", contest).bind("generation", generation).bind("seq", result.sequence)
             .bind("rule", rule.ruleId).bind("version", rule.version).bind("hash", rule.configHash)
             .bind("subject", result.subject).bind("session", session.sessionId).bind("outcome", Json.encodeToString(result)).execute()
+        if (current.state == GenerationState.ACTIVE && result.sequence > current.boundarySequence) {
+            Reconciliation(handle, contest, current).live(result)
+        }
         ref
     }
 
     suspend fun complete(generation: Long, worker: String, write: CheckpointWrite): WorkerProgress = database.transaction { handle ->
         val session = handle.currentSession(contest, worker, write.sessionId)
-        val head = handle.head(generation)
+        val current = handle.lockGeneration(generation)
+        val head = current.throughSequence
         val range = write.completed
         if (range.fromSequence !in 1..head || range.throughSequence !in range.fromSequence..head) throw InvalidWorkerRequest()
         val declarations = write.rules.associateBy { it.ruleId }
@@ -102,6 +108,9 @@ internal class AnalysisStore(private val database: Database, private val contest
         if (session.scoreboard && handle.scoredThrough(contest, generation, session.sessionId) < range.throughSequence) {
             throw IncompleteWork()
         }
+        val catchingUp = current.state == GenerationState.ACTIVE && session.rules.isNotEmpty() &&
+            range.fromSequence <= current.boundarySequence &&
+            handle.progress(contest, generation, head, session).committedThrough < current.boundarySequence
         handle.createUpdate(
             """
             INSERT INTO worker_progress(contest_id, generation_id, worker_id, assignment, session_id, completed)
@@ -112,7 +121,11 @@ internal class AnalysisStore(private val database: Database, private val contest
         ).bind("contest", contest).bind("generation", generation).bind("worker", worker)
             .bind("assignment", session.assignment()).bind("session", session.sessionId)
             .bind("start", range.fromSequence).bind("end", range.throughSequence).execute()
-        handle.progress(contest, generation, head, session)
+        val progress = handle.progress(contest, generation, head, session)
+        if (catchingUp && progress.committedThrough >= current.boundarySequence) {
+            Reconciliation(handle, contest, current).boundary(session.rules)
+        }
+        progress
     }
 
     private fun Handle.verifyResults(generation: Long, rule: RuleAssignment, range: SequenceRange, declaration: RuleCompletion) {

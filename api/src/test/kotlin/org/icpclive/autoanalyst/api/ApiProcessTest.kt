@@ -249,10 +249,16 @@ class ApiProcessTest {
                         assertEquals(404, status(external, "/api/v1/contests/practice/generations/1/scoreboard"))
                         assertEquals(503, status(internal, "/health/ready"))
                         assertEquals(503, status(internal, "/api/v1/contests/practice/scoreboard"))
+                        assertEquals(503, status(internal, "/api/v1/contests/practice/commentary"))
+                        assertEquals(404, status(external, "/api/v1/contests/practice/commentary"))
                         assertEquals(404, status(external, "/api/v1/contests/practice/scoreboard"))
                         val first = start("main", "first")
                         awaitCondition { status(internal, "/health/ready") == 200 }
                         verifyActiveContract(client)
+                        val firstSolve = client.commentary("practice").single()
+                        assertEquals("submission:102", firstSolve.logicalKey)
+                        assertEquals("ProblemFirstSolved", firstSolve.ruleId)
+                        assertEquals("#t2 is the first team to solve problem #pA", firstSolve.content.analystMessage)
                         val extra = start("extra", "extra")
                         awaitCondition { caughtUp() }
                         awaitCondition { board() != null }
@@ -264,6 +270,7 @@ class ApiProcessTest {
                         assertTrue(old.scoreboard)
                         assertEquals(0, old.progress?.lag)
                         verifyRuleResults(db, old.sessionId)
+                        verifyCommentaryContract(client)
                         assertEquals("RankingChange", original.getValue("extra").rules.single().ruleId)
                         val write = ScoreboardWrite("main", old.sessionId, snapshot)
                         assertEquals(1, client.submitScoreboard("practice", write).revision)
@@ -275,6 +282,7 @@ class ApiProcessTest {
                         awaitCondition { caughtUp(old.sessionId) }
                         awaitCondition { board()?.revision == 2L }
                         val replacement = checkNotNull(board())
+                        assertEquals(listOf(firstSolve), client.commentaryHistory("practice", firstSolve.id))
                         verifyRuleResults(db, old.sessionId)
                         assertEquals(old.progress, sessions().getValue("main").progress)
                         assertEquals(snapshot.rows, replacement.rows)
@@ -455,6 +463,14 @@ class ApiProcessTest {
                         assertEquals(listOf("WA", "AC"), history.map { (it.submission.result as Result.Icpc).verdict.shortName })
                         assertEquals(5, history.last().sequence)
                         awaitCondition { client.activeScoreboard("practice").throughSequence == 5L }
+                        val solves = client.commentary("practice", includeRetracted = true).filter { it.ruleId == "ProblemFirstSolved" }
+                        assertEquals(2, solves.size)
+                        val displaced = solves.single { it.content.retracted }
+                        assertEquals("submission:102", displaced.logicalKey)
+                        assertEquals("submission:101", solves.single { !it.content.retracted }.logicalKey)
+                        val revisions = client.commentaryHistory("practice", displaced.id)
+                        assertEquals(listOf(false, true), revisions.map { it.content.retracted })
+                        assertTrue(revisions.all { it.content.submissionIds == listOf("102") && it.enteredFeedAt == displaced.enteredFeedAt })
                         val update = client.eventFeed("practice", first.id, first.throughSequence).toList()
                             .filterIsInstance<WorkerFrame.Update>().single().data as Run
                         assertEquals("101", update.id)

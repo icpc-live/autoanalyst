@@ -1,0 +1,69 @@
+package org.icpclive.autoanalyst.api
+
+import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
+import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.RuleAssignment
+import org.jdbi.v3.core.Handle
+
+// Only a successful evaluation can replace the candidates for its own subject.
+// Missing input and absent rules have no effect on existing observations.
+internal class Reconciliation(private val handle: Handle, private val contest: String, private val generation: Generation) {
+    private val journal = CommentaryJournal(handle, contest)
+    private val references by lazy { CommentaryReferences(ActiveContest.View(handle, contest, generation).state().contest) }
+
+    // Collapse the entire prefix before creating any visible identities. A
+    // lagging worker can finish after activation, even after newer live results.
+    fun boundary(rules: List<RuleAssignment>) {
+        if (rules.isEmpty()) return
+        journal.lock()
+        val final = rules.flatMap { rule ->
+            handle.createQuery(
+                """
+                SELECT outcome FROM (
+                    SELECT DISTINCT ON (subject) sequence, outcome FROM analysis_result
+                    WHERE contest_id = :contest AND generation_id = :id AND rule_id = :rule
+                    AND rule_version = :version AND config_hash = :hash
+                    ORDER BY subject, sequence DESC
+                ) latest WHERE sequence <= :boundary
+                """.trimIndent(),
+            ).bind("contest", contest).bind("id", generation.id).bind("rule", rule.ruleId)
+                .bind("version", rule.version).bind("hash", rule.configHash).bind("boundary", generation.boundarySequence)
+                .map { row, _ -> Json.decodeFromString<AnalysisOutcome>(row.getString(1)) }.list()
+        }
+        final.sortedWith(compareBy(AnalysisOutcome::sequence, { it.rule.ruleId }, AnalysisOutcome::subject)).forEach(::apply)
+    }
+
+    fun live(result: AnalysisOutcome) {
+        journal.lock()
+        val newer = handle.createQuery(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM analysis_result WHERE contest_id = :contest AND generation_id = :id
+                AND rule_id = :rule AND rule_version = :version AND config_hash = :hash
+                AND subject = :subject AND sequence > :sequence
+            )
+            """.trimIndent(),
+        ).bind("contest", contest).bind("id", generation.id).bind("rule", result.rule.ruleId)
+            .bind("version", result.rule.version).bind("hash", result.rule.configHash)
+            .bind("subject", result.subject).bind("sequence", result.sequence).mapTo(Boolean::class.java).one()
+        if (!newer) apply(result)
+    }
+
+    private fun apply(result: AnalysisOutcome) {
+        val rule = result.rule.ruleId
+        val previous = journal.subject(rule, result.subject).associateBy { it.logicalKey }.toMutableMap()
+        for (candidate in result.candidates) {
+            val content = references.automatic(candidate)
+            val old = previous.remove(candidate.logicalKey)
+            if (old == null) {
+                journal.create(content, null, rule, candidate.logicalKey, result.subject)
+            } else {
+                journal.revise(old, content, null)
+            }
+        }
+        for (old in previous.values) {
+            if (!old.content.retracted) journal.revise(old, old.content.withdrawn(), null)
+        }
+    }
+}

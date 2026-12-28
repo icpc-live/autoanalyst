@@ -37,26 +37,31 @@ internal class Activation(
         // or append can invalidate the decision between the checks and the commit.
         handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR UPDATE")
             .bind("contest", contest).mapTo(String::class.java).findOne()
-        val sessions = handle.createQuery(
+        val owners = handle.createQuery(
             """
-            SELECT * FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL
-            AND last_heartbeat_at >= clock_timestamp() - :timeout * interval '1 millisecond'
+            SELECT *, last_heartbeat_at >= clock_timestamp() - :timeout * interval '1 millisecond' AS fresh
+            FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL
             ORDER BY worker_id FOR UPDATE
             """.trimIndent(),
         ).bind("contest", contest).bind("timeout", heartbeatTimeout.toMillis())
-            .map { row, _ -> row.session() }.list()
+            .map { row, _ -> row.session() to row.getBoolean("fresh") }.list()
+        val fresh = owners.filter { it.second }.map { it.first }
         val generation = handle.createQuery(
             "SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') FOR UPDATE",
         ).bind("contest", contest).map { row, _ -> row.generation() }.findOne().orElse(null) ?: return@transaction null
         if (generation.state == GenerationState.ACTIVE) return@transaction generation
 
         val boundary = generation.boundarySequence
-        val owner = sessions.singleOrNull { it.scoreboard } ?: return@transaction null
+        val owner = fresh.singleOrNull { it.scoreboard } ?: return@transaction null
         if (handle.scoredThrough(contest, generation.id, owner.sessionId) != boundary) return@transaction null
-        for (worker in requiredWorkers) {
-            val session = sessions.singleOrNull { it.workerId == worker } ?: return@transaction null
-            if (handle.progress(contest, generation.id, boundary, session).committedThrough != boundary) return@transaction null
+        val completed = owners.map { it.first }.filter {
+            handle.progress(contest, generation.id, boundary, it).committedThrough == boundary
         }
+        val readyWorkers = completed.filter { it in fresh }.map { it.workerId }
+        if (!readyWorkers.containsAll(requiredWorkers)) return@transaction null
+
+        handle.execute("INSERT INTO commentary_stream(contest_id) VALUES (?) ON CONFLICT DO NOTHING", contest)
+        Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules })
 
         // through_sequence advances to the ingested head in this same commit.
         handle.createQuery("UPDATE generation SET state = 'active' WHERE contest_id = :contest AND id = :id RETURNING *")

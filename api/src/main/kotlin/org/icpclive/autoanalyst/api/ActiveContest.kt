@@ -29,6 +29,8 @@ internal class ActiveContest(private val database: Database, private val contest
     }
 
     class View(private val handle: Handle, private val contest: String, private val generation: Generation) {
+        fun commentary() = CommentaryJournal(handle, contest)
+
         private fun query(sql: String) = handle.createQuery(sql).bind("contest", contest).bind("id", generation.id)
 
         fun state(): ContestState {

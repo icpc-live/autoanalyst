@@ -27,6 +27,7 @@ internal fun Route.contestApi(contestId: String, database: Database, store: Gene
     val endpoints = route("/api/v1/contests/{contestId}") {
         generationRoutes(contestId, store)
         activeRoutes(contestId, store.progress, ActiveContest(database, contestId))
+        commentaryRoutes(contestId, store.progress, CommentaryStore(database, contestId))
         scoreboardRoutes(contestId, store, ScoreboardStore(database, contestId))
         workerRoutes(contestId, WorkerStore(database, contestId, requiredWorkers), store, AnalysisStore(database, contestId))
         get("/status") {

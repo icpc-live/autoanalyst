@@ -15,6 +15,7 @@ import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.RuleCompletion
 import org.icpclive.autoanalyst.model.v1.Scoreboard
@@ -59,6 +60,41 @@ internal fun verifyScoreboardContract(board: Scoreboard) {
     val sample = fixture("scoreboard")
     val expected = Json.decodeFromJsonElement<Scoreboard>(sample)
     assertEquals(sample, Json.encodeToJsonElement(board.copy(generatedAt = expected.generatedAt)))
+}
+
+internal suspend fun verifyCommentaryContract(client: AutoAnalystClient) {
+    val automatic = client.commentary("practice")
+    assertEquals(3, automatic.size)
+    val request = Json.decodeFromJsonElement<NoteWrite>(fixture("note-write"))
+    assertEquals(fixture("note-write"), Json.encodeToJsonElement(request))
+    val created = client.createNote("practice", request)
+    assertEquals(fixture("note-content"), Json.encodeToJsonElement(created.content))
+    assertEquals("Ada", created.author)
+    assertTrue(created.enteredFeedAt != null)
+    val id = created.id
+    assertEquals(created, client.commentaryItem("practice", id))
+    val edit = request.copy(requestId = "edit", expectedRevision = 1, note = checkNotNull(request.note).copy(message = "{team:2} solved #pA"))
+    val updated = client.reviseNote("practice", id, edit)
+    assertEquals("#t2 solved #pA", updated.content.analystMessage)
+    assertEquals(2, updated.revision)
+    assertEquals(created, client.createNote("practice", request))
+    assertEquals(updated, client.reviseNote("practice", id, edit))
+    assertEquals(409, assertFailsWith<ApiException> { client.createNote("practice", request.copy(author = "Ben")) }.status)
+    assertEquals(409, assertFailsWith<ApiException> { client.reviseNote("practice", id, edit.copy(requestId = "stale")) }.status)
+    assertEquals(409, assertFailsWith<ApiException> { client.reviseNote("practice", automatic.first().id, edit.copy(requestId = "auto")) }.status)
+    assertEquals(404, assertFailsWith<ApiException> { client.commentaryItem("practice", 999) }.status)
+    val withdrawal = client.reviseNote("practice", id, NoteWrite("withdraw", "Ada", null, 2))
+    assertTrue(withdrawal.content.retracted)
+    assertEquals(updated.content.submissionIds, withdrawal.content.submissionIds)
+    assertEquals(automatic, client.commentary("practice"))
+    assertEquals(automatic + withdrawal, client.commentary("practice", includeRetracted = true))
+    val restored = client.reviseNote("practice", id, request.copy(requestId = "restore", expectedRevision = 3))
+    val history = client.commentaryHistory("practice", id)
+    assertEquals(listOf(created, updated, withdrawal, restored), history)
+    assertTrue(history.all { it.id == id && it.enteredFeedAt == created.enteredFeedAt })
+    assertEquals(created.content, restored.content)
+    val invalid = request.copy(requestId = "bad", note = checkNotNull(request.note).copy(message = "Unknown #pX"))
+    assertEquals(400, assertFailsWith<ApiException> { client.createNote("practice", invalid) }.status)
 }
 
 internal fun verifyRuleResults(db: TestDatabase, session: String) {
@@ -155,7 +191,7 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
-        for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "scoreboard")) {
+        for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "scoreboard", "commentary", "commentary/{id}", "commentary/{id}/history")) {
             val responses = spec.at("paths", "/api/v1/contests/{contestId}/$path", "get", "responses")
             for (code in listOf("200", "404", "503")) {
                 assertTrue(responses.at(code, "content", "application/json", "schema").jsonObject.isNotEmpty())
@@ -163,6 +199,11 @@ internal fun verifyContract(baseUrl: String) {
             val resource = path.replace("{id}", "101")
             assertEquals(fixture("contest-not-active"), get("contests/practice/$resource", 503))
             assertEquals(unknown, get("contests/missing/$resource?contestId=practice", 404))
+        }
+        for ((path, method) in listOf("commentary" to "post", "commentary/{id}" to "put")) {
+            val operation = spec.at("paths", "/api/v1/contests/{contestId}/$path", method)
+            assertTrue("NoteWrite" in operation.at("requestBody", "content", "application/json", "schema").toString())
+            assertTrue("409" in operation.at("responses").jsonObject)
         }
         val malformed = HttpRequest.newBuilder(URI.create("$baseUrl/api/v1/contests/practice/workers"))
             .header("Content-Type", "application/json")

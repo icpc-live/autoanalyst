@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. Katalyzer now submits automatic commentary candidates. They stay private while commentary reconciliation and delivery are under development. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. The internal API serves automatic commentary and supports analyst notes, revisions and retractions. Streaming delivery is still under development. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.4.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M3.2.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -60,7 +60,7 @@ curl -i http://127.0.0.1:8100/health/live
 curl -i http://127.0.0.1:8100/health/ready
 ```
 
-Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
+Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.4.
 
 The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
 
@@ -135,7 +135,7 @@ suspend fun main() {
 }
 ```
 
-Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [active routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ActiveRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), [scoreboard routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ScoreboardRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [active routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ActiveRoutes.kt), [commentary routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/CommentaryRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), [scoreboard routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ScoreboardRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
 
 ## Run Katalyzer
 
@@ -170,7 +170,7 @@ The [example worker](examples/config/workers/main.yaml) runs three ICPC rules al
 
 Rank thresholds are inclusive and nonnegative. The breaking threshold must be at most the normal threshold. At or after the freeze, the predictor can report a submission without projecting its outcome. A feed that only delivers final verdicts yields no predictions.
 
-With the reference file, expect one [first-solve candidate](api/src/test/resources/contracts/v1/first-solve.json) for South on Bridges, two ranking messages and an empty ranking result for the wrong answer. These outcomes are private. A worker confirms their receipt before advancing its checkpoint.
+With the reference file, expect one [first-solve candidate](api/src/test/resources/contracts/v1/first-solve.json) for South on Bridges, two ranking messages and an empty ranking result for the wrong answer. A worker confirms their receipt before advancing its checkpoint. Only the final candidates for completed subjects appear at activation.
 
 For scoreboard-only operation set `rules: []`. To split work, move a rule from `workers/main.yaml` to `workers/extra.yaml` with `scoreboard: false`. Start both with their respective `--worker` IDs. Each process replays the entire generation. Only one current session can own each rule.
 
@@ -200,6 +200,33 @@ These internal routes return HTTP 503 until the contest is active. Submission hi
 The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-completion-in-m23) describes independent writes, retries and how to confirm inputs that need no output.
 
 Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
+
+## Read and write commentary
+
+After activation, use the internal listener to inspect automatic commentary and create a note for the reference contest. The [example note](api/src/test/resources/contracts/v1/note-write.json) references South, problem A and submission 102. Times are contest-relative milliseconds.
+
+```sh
+base=http://127.0.0.1:8100/api/v1/contests/practice
+curl "$base/commentary"
+curl -H 'Content-Type: application/json' \
+  --data-binary @api/src/test/resources/contracts/v1/note-write.json "$base/commentary"
+```
+
+The response includes `id`, `revision`, `recordedAt`, `enteredFeedAt` and [content](api/src/test/resources/contracts/v1/note-content.json). The API stores `Watch {team:2} on {problem:bridges}` as `message` and `Watch #t2 on #pA` as `analystMessage`. The author is supplied by the client. Keep the internal listener isolated.
+
+Use a new `requestId` for each change. Retrying an identical request returns its original revision, even if someone has since edited the note. On HTTP 409, read the latest revision before making a new edit. For example, replace `4` with the ID returned above and use its current revision.
+
+```sh
+id=4
+curl -X PUT -H 'Content-Type: application/json' \
+  -d '{"requestId":"edit-1","author":"Ada","expectedRevision":1,"note":{"message":"#t2 solved #pA","contestTimeMs":435000,"submissionIds":["102"]}}' \
+  "$base/commentary/$id"
+curl "$base/commentary/$id/history"
+```
+
+Send an explicit `"note":null` with a fresh request ID and the expected revision to withdraw the note. A later full replacement restores it under the same ID. The collection hides withdrawals unless `includeRetracted=true`. Individual reads and history retain them. Human writes cannot edit an automatic item.
+
+The [commentary protocol](docs/autoanalyst-api-design.md#commentary-revisions-in-m32) describes how a visible change enters the durable external log. The external HTTP endpoints arrive in M3.4.
 
 ## Reference contest
 
