@@ -1,3 +1,4 @@
+import { Data, useLive, useData } from "./live";
 import { ActionIcon, Alert, useMantineColorScheme } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Moon, RadioTower } from "lucide-react";
@@ -38,8 +39,42 @@ export function Status({ data }: { data: Model["ContestStatus"] }) {
   );
 }
 
+function Workers() {
+  const { id, view } = useData();
+  const workers = useQuery({
+    queryKey: [id, "workers", view.workersRevision],
+    queryFn: ({ signal }) =>
+      request<Model["WorkerDirectory"]>(base(id) + "/workers", { signal }),
+    refetchInterval: 5000,
+  });
+  return (
+    <section>
+      <h1>Workers</h1>
+      {workers.error?.message}
+      {workers.data && (
+        <>
+          <p>
+            Required workers ·{" "}
+            {workers.data.requiredWorkers.join(", ") || "None"}
+          </p>
+          {workers.data.sessions.map((session) => (
+            <p key={session.sessionId}>
+              <strong>{session.workerId}</strong> ·{" "}
+              {session.scoreboard && "Scoreboard · "}
+              {session.rules.map((rule) => rule.ruleId).join(", ")} · Through{" "}
+              {session.receivedThrough} · Last heartbeat{" "}
+              {session.lastHeartbeatAt}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function Contest() {
   const id = useParams().contestId!;
+  const live = useLive(id);
   const { toggleColorScheme } = useMantineColorScheme();
   const status = useQuery({
     queryKey: [id, "status"],
@@ -49,43 +84,66 @@ export function Contest() {
   });
   const root = "/contests/" + segment(id) + "/";
   return (
-    <div className={styles.shell}>
-      <header>
-        <strong>
-          <RadioTower size={20} /> iCAT
-        </strong>
-        <span>{id}</span>
-        <nav>
-          <NavLink to={root + "status"}>Status</NavLink>
-        </nav>
-        <ActionIcon
-          variant="subtle"
-          color="gray"
-          aria-label="Toggle color scheme"
-          onClick={() => toggleColorScheme()}
-        >
-          <Moon size={17} />
-        </ActionIcon>
-      </header>
-      {status.error && (
-        <Alert color="red" role="alert">
-          {status.error.message}
-        </Alert>
-      )}
-      <main>
-        <Routes>
-          <Route
-            path="*"
-            element={
-              status.data ? (
-                <Status data={status.data} />
-              ) : (
-                <p>Loading contest…</p>
-              )
-            }
-          />
-        </Routes>
-      </main>
-    </div>
+    <Data.Provider value={live}>
+      <div className={styles.shell}>
+        <header>
+          <strong>
+            <RadioTower size={20} /> iCAT
+          </strong>
+          <span>{id}</span>
+          <nav>
+            <NavLink to={root + "status"}>Status</NavLink>
+          </nav>
+          <span role="status">{live.connection}</span>
+          <span className={styles.reader} aria-live="polite">
+            {live.notice}
+          </span>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            aria-label="Toggle color scheme"
+            onClick={() => toggleColorScheme()}
+          >
+            <Moon size={17} />
+          </ActionIcon>
+        </header>
+        {status.error && (
+          <Alert color="red" role="alert">
+            {status.error.message}
+          </Alert>
+        )}
+        {[
+          live.warning,
+          live.boardError?.message,
+          status.data?.stagedGeneration &&
+            "Rebuilding contest · Results may be out of date",
+          status.data?.historyRestricted && "History restricted",
+        ].map(
+          (text) =>
+            text && (
+              <Alert role="alert" color="yellow" key={text}>
+                {text}
+              </Alert>
+            ),
+        )}
+        <main>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                status.data ? (
+                  <>
+                    <Status data={status.data} />
+                    <Workers />
+                  </>
+                ) : (
+                  <p>Loading contest…</p>
+                )
+              }
+            />
+          </Routes>
+        </main>
+      </div>
+    </Data.Provider>
   );
 }
