@@ -6,14 +6,20 @@ CREATE TABLE public.contest (
 CREATE TABLE public.generation (
     contest_id text NOT NULL REFERENCES public.contest,
     id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991),
-    state text NOT NULL CHECK (state IN ('staged', 'aborted')),
+    state text NOT NULL CHECK (state IN ('staged', 'active', 'aborted')),
     tuning jsonb NOT NULL,
     tuning_hash text NOT NULL,
-    through_sequence bigint NOT NULL CHECK (through_sequence BETWEEN 1 AND 9007199254740991),
+    boundary_sequence bigint NOT NULL CHECK (boundary_sequence >= 1),
+    ingested_sequence bigint NOT NULL CHECK (ingested_sequence BETWEEN boundary_sequence AND 9007199254740991),
+    -- The suffix is durable but invisible to workers until the activation commit.
+    through_sequence bigint GENERATED ALWAYS AS (
+        CASE WHEN state = 'active' THEN ingested_sequence ELSE boundary_sequence END
+    ) STORED,
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (contest_id, id)
 );
 
+CREATE UNIQUE INDEX one_active_generation ON public.generation (contest_id) WHERE state = 'active';
 CREATE UNIQUE INDEX one_staged_generation ON public.generation (contest_id) WHERE state = 'staged';
 
 -- A null submission_id is a contest metadata replacement. Every other row is a
@@ -39,9 +45,11 @@ CREATE INDEX submission_history ON public.generation_event (contest_id, generati
 -- The latest row per resource is its durable current state. Replays and reads
 -- use the same payload, without a second copy or a separately updated cache.
 CREATE VIEW public.generation_state AS
-    SELECT DISTINCT ON (contest_id, generation_id, submission_id) *
-    FROM public.generation_event
-    ORDER BY contest_id, generation_id, submission_id, sequence DESC;
+    SELECT DISTINCT ON (e.contest_id, e.generation_id, e.submission_id) e.*
+    FROM public.generation_event e
+    JOIN public.generation g ON g.contest_id = e.contest_id AND g.id = e.generation_id
+    WHERE e.sequence <= g.through_sequence
+    ORDER BY e.contest_id, e.generation_id, e.submission_id, e.sequence DESC;
 
 -- Retain retired registration IDs so a delayed registration retry cannot revive a writer.
 CREATE TABLE public.worker_session (

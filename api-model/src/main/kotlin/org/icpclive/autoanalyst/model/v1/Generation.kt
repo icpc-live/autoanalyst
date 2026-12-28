@@ -4,12 +4,21 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class Generation(val id: Long, val state: GenerationState, val throughSequence: Long)
+data class Generation(
+    val id: Long,
+    val state: GenerationState,
+    val throughSequence: Long,
+    val boundarySequence: Long,
+    val bufferedCount: Long = 0,
+)
 
 @Serializable
 enum class GenerationState {
     @SerialName("staged")
     STAGED,
+
+    @SerialName("active")
+    ACTIVE,
 
     @SerialName("aborted")
     ABORTED,
@@ -23,5 +32,5 @@ sealed interface WorkerFrame {
 
     @Serializable
     @SerialName("sync-complete")
-    data class SyncComplete(val throughSequence: Long) : WorkerFrame
+    data class SyncComplete(val throughSequence: Long, val boundarySequence: Long = throughSequence) : WorkerFrame
 }

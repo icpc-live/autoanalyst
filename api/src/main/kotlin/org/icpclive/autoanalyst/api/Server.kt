@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 internal fun serve(config: Configuration, database: Database, store: GenerationStore, follow: (suspend () -> Unit)? = null) {
     val ready = AtomicBoolean(false)
+    val activated = AtomicBoolean(config.ingestion == null && config.api.requiredWorkers.isEmpty())
     val stopped = CompletableDeferred<Unit>()
     val listeners = AtomicInteger(2)
 
@@ -64,7 +65,7 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
                 call.respondText("live", ContentType.Text.Plain)
             }
             get("/health/ready") {
-                if (ready.get() && store.progress.ready && database.available()) {
+                if (ready.get() && activated.get() && store.progress.ready && database.available()) {
                     call.respondText("ready", ContentType.Text.Plain)
                 } else {
                     call.respondText("unavailable", ContentType.Text.Plain, HttpStatusCode.ServiceUnavailable)
@@ -85,7 +86,15 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
     // Each embedded server owns a JVM shutdown hook and drains its own connections.
     runBlocking {
         val task = follow?.let { launch(Dispatchers.IO) { it() } }
+        val activation = launch {
+            if (config.ingestion != null) {
+                Activation(database, config.common.contestId, config.api.requiredWorkers, config.api.synchronization.workerHeartbeatTimeout)
+                    .awaitActive(store.progress)
+                activated.set(true)
+            }
+        }
         stopped.await()
+        activation.cancel()
         task?.cancel()
     }
 }

@@ -87,7 +87,10 @@ class GenerationStoreTest {
             loader.poll(native)
             val restored = store.generations().single()
             assertEquals(initial.id, restored.id)
-            val updates = store.page(restored, initial.throughSequence)
+            assertEquals(initial.copy(bufferedCount = 2), restored)
+            assertTrue(store.page(restored, initial.throughSequence).isEmpty())
+            val active = database.activate("test", restored)
+            val updates = store.page(active, initial.throughSequence)
             assertEquals(listOf(true, false), updates.map { (it.data as Run).isHidden })
         }
     }

@@ -129,7 +129,7 @@ class WorkerTest {
 
                 "workers/main/release" -> session
 
-                "generations" -> """[{"id":$generation,"state":"staged","throughSequence":$head}]"""
+                "generations" -> """[{"id":$generation,"state":"${if (head == 1) "staged" else "active"}","throughSequence":$head,"boundarySequence":1}]"""
 
                 else -> {
                     feeds.add("$path?${exchange.requestURI.query}")

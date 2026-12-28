@@ -13,6 +13,14 @@ import org.jdbi.v3.core.Handle
 internal class ScoreboardConflict : RuntimeException()
 internal class InvalidScoreboard : RuntimeException()
 
+internal fun Handle.scoredThrough(contest: String, generation: Long, session: String): Long = createQuery(
+    """
+    SELECT CAST(snapshot->>'throughSequence' AS bigint) FROM scoreboard
+    WHERE contest_id = :contest AND generation_id = :generation AND session_id = :session
+    """.trimIndent(),
+).bind("contest", contest).bind("generation", generation).bind("session", session)
+    .mapTo(Long::class.java).findOne().orElse(0L)
+
 internal class ScoreboardStore(private val database: Database, private val contest: String) {
     private fun Handle.latest(id: Long) = createQuery(
         "SELECT session_id, snapshot FROM scoreboard WHERE contest_id = :contest AND generation_id = :id",
@@ -27,7 +35,7 @@ internal class ScoreboardStore(private val database: Database, private val conte
         if (!session.scoreboard) throw WorkerConflict()
         // Serialize even the first insert against another delivery and generation retirement.
         val head = handle.createQuery(
-            "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state = 'staged' FOR UPDATE",
+            "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR UPDATE",
         ).bind("contest", contest).bind("id", id).mapTo(Long::class.java).findOne().orElseThrow { ObsoleteGeneration() }
         val board = request.snapshot
         if (board.generationId != id || board.throughSequence !in 1..head || board.revision !in 1..9007199254740991L) {
@@ -65,9 +73,9 @@ internal class ScoreboardStore(private val database: Database, private val conte
 // Check the resource shape at the claimed input position. Only Katalyzer scores attempts.
 private fun Scoreboard.matches(info: ContestMetadata): Boolean {
     if (scoring != info.scoring || contestTimeMs !in 0..info.durationMs) return false
-    val hiddenGroups = info.groups.filter { it.isHidden }.map { it.id }.toSet()
-    val teams = info.teams.filterNot { it.isHidden || it.groupIds.any(hiddenGroups::contains) }.map { it.id }.toSet()
-    val problems = info.problems.filterNot { it.isHidden }.sortedBy { it.ordinal }.map { it.id }
+    val visible = info.visible()
+    val teams = visible.teams.map { it.id }.toSet()
+    val problems = visible.problems.map { it.id }
     if (rows.map { it.teamId }.toSet().size != rows.size || (info.showTeamsWithoutSubmissions && rows.size != teams.size)) return false
     return rows.all { row ->
         row.teamId in teams && row.rank in 0..rows.size && row.problems.map { it.problemId } == problems &&

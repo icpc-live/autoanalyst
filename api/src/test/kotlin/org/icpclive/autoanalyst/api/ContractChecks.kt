@@ -39,6 +39,22 @@ private fun fixture(name: String): JsonElement {
 
 private fun JsonElement.at(vararg keys: String) = keys.fold(this) { node, key -> node.jsonObject.getValue(key) }
 
+internal suspend fun verifyActiveContract(client: AutoAnalystClient) {
+    val state = client.contestState("practice")
+    assertEquals(fixture("active-generation"), Json.encodeToJsonElement(state.generation))
+    assertEquals(state.contest.teams, client.teams("practice"))
+    assertEquals(setOf("1", "2"), state.contest.teams.map { it.id }.toSet())
+    assertEquals(state.contest.problems, client.problems("practice"))
+    assertEquals("bridges", state.contest.problems.single().id)
+    val submissions = client.submissions("practice")
+    assertEquals(listOf("101", "102", "103"), submissions.map { it.id })
+    val revision = client.submissionHistory("practice", "102").single()
+    assertEquals(3, revision.sequence)
+    assertEquals(submissions[1], revision.submission)
+    assertTrue(client.submissionHistory("practice", "missing").isEmpty())
+    verifyScoreboardContract(client.activeScoreboard("practice"))
+}
+
 internal fun verifyScoreboardContract(board: Scoreboard) {
     val sample = fixture("scoreboard")
     val expected = Json.decodeFromJsonElement<Scoreboard>(sample)
@@ -114,6 +130,15 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
+        for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "scoreboard")) {
+            val responses = spec.at("paths", "/api/v1/contests/{contestId}/$path", "get", "responses")
+            for (code in listOf("200", "404", "503")) {
+                assertTrue(responses.at(code, "content", "application/json", "schema").jsonObject.isNotEmpty())
+            }
+            val resource = path.replace("{id}", "101")
+            assertEquals(fixture("contest-not-active"), get("contests/practice/$resource", 503))
+            assertEquals(unknown, get("contests/missing/$resource?contestId=practice", 404))
+        }
         val malformed = HttpRequest.newBuilder(URI.create("$baseUrl/api/v1/contests/practice/workers"))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString("""{"unexpected":"private-input"}"""))

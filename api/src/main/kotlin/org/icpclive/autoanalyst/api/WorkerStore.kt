@@ -16,7 +16,7 @@ internal class ObsoleteGeneration : RuntimeException()
 
 private fun ResultSet.registration() = Json.decodeFromString<WorkerRegistration>(getString("registration"))
 
-private fun ResultSet.session(): WorkerSession {
+internal fun ResultSet.session(): WorkerSession {
     val assignment = registration()
     return WorkerSession(
         getString("session_id"),
@@ -46,8 +46,8 @@ internal class WorkerStore(private val database: Database, private val contestId
 
     suspend fun directory(includeProgress: Boolean = true) = database.transaction { handle ->
         val current = sessions(handle)
-        val staged = if (includeProgress) {
-            handle.createQuery("SELECT id, through_sequence FROM generation WHERE contest_id = :contest AND state = 'staged'")
+        val generation = if (includeProgress) {
+            handle.createQuery("SELECT id, through_sequence FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active')")
                 .bind("contest", contestId).map { row, _ -> row.getLong(1) to row.getLong(2) }.findOne().orElse(null)
         } else {
             null
@@ -55,7 +55,7 @@ internal class WorkerStore(private val database: Database, private val contestId
         WorkerDirectory(
             requiredWorkers,
             current.map { session ->
-                if (staged == null) session else session.copy(progress = handle.progress(contestId, staged.first, staged.second, session))
+                if (generation == null) session else session.copy(progress = handle.progress(contestId, generation.first, generation.second, session))
             },
         )
     }
@@ -123,7 +123,7 @@ internal class WorkerStore(private val database: Database, private val contestId
             if (through != 0L) throw InvalidWorkerRequest()
         } else {
             val head = handle.createQuery(
-                "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :generation AND state = 'staged' FOR SHARE",
+                "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :generation AND state IN ('staged', 'active') FOR SHARE",
             ).bind("contest", contestId).bind("generation", generation).mapTo(Long::class.java)
                 .findOne().orElseThrow { ObsoleteGeneration() }
             if (through !in 0..head) throw InvalidWorkerRequest()

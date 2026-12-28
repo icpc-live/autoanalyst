@@ -23,3 +23,4 @@ synchronization:
   inactivityTimeout: 10s
   consistencyCheckInterval: 60s
   fullReloadInterval: 5s
+  workerHeartbeatTimeout: 10s

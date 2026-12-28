@@ -35,11 +35,16 @@ import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.ContestState
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.Problem
 import org.icpclive.autoanalyst.model.v1.ResultRef
+import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
+import org.icpclive.autoanalyst.model.v1.SubmissionRevision
+import org.icpclive.autoanalyst.model.v1.Team
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
@@ -91,6 +96,18 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     }
 
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
+
+    suspend fun contestState(contestId: String): ContestState = http.get { contestPath(contestId, "state") }.checked().body()
+
+    suspend fun teams(contestId: String): List<Team> = http.get { contestPath(contestId, "teams") }.checked().body()
+
+    suspend fun problems(contestId: String): List<Problem> = http.get { contestPath(contestId, "problems") }.checked().body()
+
+    suspend fun submissions(contestId: String): List<Run> = http.get { contestPath(contestId, "submissions") }.checked().body()
+
+    suspend fun submissionHistory(contestId: String, id: String): List<SubmissionRevision> = http.get { contestPath(contestId, "submissions", id, "history") }.checked().body()
+
+    suspend fun activeScoreboard(contestId: String): Scoreboard = http.get { contestPath(contestId, "scoreboard") }.checked().body()
 
     suspend fun workers(contestId: String): WorkerDirectory = http.get { contestPath(contestId, "workers") }.checked().body()
 
@@ -171,6 +188,7 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
 
                     is WorkerFrame.SyncComplete -> {
                         check(frame.throughSequence == cursor) { "Worker feed boundary mismatch" }
+                        check(frame.boundarySequence in 1..cursor) { "Invalid activation boundary" }
                         complete = true
                     }
                 }

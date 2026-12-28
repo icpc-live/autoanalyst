@@ -89,7 +89,7 @@ internal class Worker(
     }
 
     private suspend fun discover() = retryTransient {
-        client.generations(contest).firstOrNull { it.state == GenerationState.STAGED }
+        client.generations(contest).firstOrNull { it.state == GenerationState.STAGED || it.state == GenerationState.ACTIVE }
     }
 
     private suspend fun follow(generation: Long, session: String) = coroutineScope {

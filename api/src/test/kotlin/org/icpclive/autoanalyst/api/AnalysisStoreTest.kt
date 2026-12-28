@@ -142,6 +142,7 @@ class AnalysisStoreTest {
             val result = write(session, first, 3, "submission:102")
             store.submit(id, result)
             assertEquals(0, store.complete(id, "main", checkpoint(session, 1, 3, result)).lag)
+            database.activate("practice", initial, listOf("main"))
             generations.append(initial, events.drop(3))
             val lagging = WorkerProgress(id, 5, 3, 2, listOf(SequenceRange(4, 5)))
             assertEquals(lagging, workers.directory().sessions.single().progress)

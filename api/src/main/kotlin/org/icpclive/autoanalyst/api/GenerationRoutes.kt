@@ -118,12 +118,12 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
                 }
                 flush()
             }
-            writeStringUtf8(Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(cursor)) + "\n")
+            writeStringUtf8(Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(cursor, generation.boundarySequence)) + "\n")
         }
     }.describe {
         operationId = "replayGeneration"
         summary = "Replay one finite generation as NDJSON"
-        description = "Contiguous update frames after the exclusive cursor, then sync-complete at throughSequence."
+        description = "Contiguous update frames after the exclusive cursor, then sync-complete at throughSequence with the original boundary when it differs."
         parameters {
             path("contestId") {
                 schema = jsonSchema<String>()

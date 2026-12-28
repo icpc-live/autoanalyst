@@ -51,7 +51,7 @@ fun main(args: Array<String>) {
                     log.atInfo().addKeyValue("contestId", config.common.contestId)
                         .addKeyValue("generation", generation.id)
                         .addKeyValue("throughSequence", generation.throughSequence)
-                        .log("generation_staged")
+                        .log("generation_${generation.state.name.lowercase()}")
                     serve(config, database, store)
                 }
 

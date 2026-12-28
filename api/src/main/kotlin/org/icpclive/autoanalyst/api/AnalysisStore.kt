@@ -40,7 +40,7 @@ internal fun Handle.progress(contest: String, generation: Long, head: Long, sess
 
 internal class AnalysisStore(private val database: Database, private val contest: String) {
     private fun Handle.head(generation: Long) = createQuery(
-        "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state = 'staged' FOR SHARE",
+        "SELECT through_sequence FROM generation WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active') FOR SHARE",
     ).bind("contest", contest).bind("id", generation).mapTo(Long::class.java).findOne().orElseThrow { ObsoleteGeneration() }
 
     suspend fun submit(generation: Long, write: AnalysisWrite): ResultRef = database.transaction { handle ->
@@ -99,15 +99,8 @@ internal class AnalysisStore(private val database: Database, private val contest
         for (rule in session.rules) {
             handle.verifyResults(generation, rule, range, declarations.getValue(rule.ruleId))
         }
-        if (session.scoreboard) {
-            val covered = handle.createQuery(
-                """
-                SELECT CAST(snapshot->>'throughSequence' AS bigint) FROM scoreboard
-                WHERE contest_id = :contest AND generation_id = :generation AND session_id = :session
-                """.trimIndent(),
-            ).bind("contest", contest).bind("generation", generation).bind("session", session.sessionId)
-                .mapTo(Long::class.java).findOne().orElse(0L)
-            if (covered < range.throughSequence) throw IncompleteWork()
+        if (session.scoreboard && handle.scoredThrough(contest, generation, session.sessionId) < range.throughSequence) {
+            throw IncompleteWork()
         }
         handle.createUpdate(
             """

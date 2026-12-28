@@ -7,13 +7,16 @@ import kotlinx.coroutines.withTimeout
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
+import org.icpclive.autoanalyst.model.v1.SequenceRange
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
+import org.icpclive.autoanalyst.model.v1.WorkerRegistration
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.net.InetSocketAddress
@@ -193,6 +196,26 @@ class ApiProcessTest {
         }
     }
 
+    private fun startWorker(root: Path, worker: String, logName: String, vararg options: String): Process {
+        val executable = Path.of(System.getProperty("katalyzer.home"), "bin", "katalyzer")
+        val builder = ProcessBuilder(executable.toString(), "serve", "--config", root.toString(), "--worker", worker, *options)
+        builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
+        return builder.directory(root.toFile()).redirectErrorStream(true).redirectOutput(directory.resolve(logName).toFile()).start()
+    }
+
+    private suspend fun withMain(block: suspend () -> Unit) {
+        directory.resolve("workers").createDirectories().resolve("main.yaml").writeText("scoreboard: true")
+        val worker = startWorker(directory, "main", "main.log")
+        try {
+            block()
+        } catch (failure: Throwable) {
+            throw AssertionError(directory.resolve("main.log").readText(), failure)
+        } finally {
+            worker.destroy()
+            if (!worker.waitFor(5, TimeUnit.SECONDS)) worker.destroyForcibly().waitFor()
+        }
+    }
+
     @Test
     fun independentWorkersReplayAndFenceAReplacedProcess() {
         val (internal, external) = ports()
@@ -204,14 +227,8 @@ class ApiProcessTest {
         root.resolve("common.yaml").writeText(directory.resolve("common.yaml").readText())
         files.resolve("main.yaml").writeText("scoreboard: true")
         files.resolve("extra.yaml").writeText("scoreboard: false\nrules: [{type: sample, version: v1}]")
-        val executable = Path.of(System.getProperty("katalyzer.home"), "bin", "katalyzer")
         val workers = mutableListOf<Process>()
-        fun start(worker: String, logName: String, vararg options: String): Process {
-            val builder = ProcessBuilder(executable.toString(), "serve", "--config", root.toString(), "--worker", worker, *options)
-            builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
-            return builder.directory(root.toFile()).redirectErrorStream(true).redirectOutput(directory.resolve(logName).toFile())
-                .start().also { workers.add(it) }
-        }
+        fun start(worker: String, logName: String, vararg options: String) = startWorker(root, worker, logName, *options).also { workers.add(it) }
         runApi("serve") { process ->
             awaitStartup(process)
             AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
@@ -229,7 +246,12 @@ class ApiProcessTest {
                         suspend fun board() = client.scoreboard("practice", generation.id)
                         assertNull(board())
                         assertEquals(404, status(external, "/api/v1/contests/practice/generations/1/scoreboard"))
+                        assertEquals(503, status(internal, "/health/ready"))
+                        assertEquals(503, status(internal, "/api/v1/contests/practice/scoreboard"))
+                        assertEquals(404, status(external, "/api/v1/contests/practice/scoreboard"))
                         val first = start("main", "first")
+                        awaitCondition { status(internal, "/health/ready") == 200 }
+                        verifyActiveContract(client)
                         val extra = start("extra", "extra")
                         awaitCondition { caughtUp() }
                         awaitCondition { board() != null }
@@ -307,7 +329,7 @@ class ApiProcessTest {
                         if (stored == null) stored = generation
                         assertEquals(stored, generation)
                         val id = generation.id
-                        assertEquals(Generation(id, GenerationState.STAGED, through), client.generation("practice", id))
+                        assertEquals(Generation(id, GenerationState.STAGED, through, through), client.generation("practice", id))
                         assertEquals(expected, client.eventFeed("practice", id).toList())
                         assertEquals(expected.drop(2), client.eventFeed("practice", id, 2).toList())
                         assertEquals(listOf(expected.last()), client.eventFeed("practice", id, through).toList())
@@ -325,7 +347,7 @@ class ApiProcessTest {
                         for (cursor in listOf("abc", "0&after=1", "9223372036854775808")) {
                             assertEquals(400, status(internal, "$base/$id/event-feed?after=$cursor"))
                         }
-                        assertEquals(404, status(internal, "/api/v1/contests/practice/submissions"))
+                        assertEquals(503, status(internal, "/api/v1/contests/practice/submissions"))
                     }
                 }
                 process.destroy()
@@ -396,7 +418,7 @@ class ApiProcessTest {
         directory.resolve("advanced.json").writeText(requireNotNull(javaClass.getResource("/advanced.json")).readText())
         directory.resolve("settings.json").writeText("""{"type":"pcms","source":"pcms.xml"}""")
         api.appendText("\ningestion: {settingsFile: settings.json, tuningFiles: [advanced.json]}")
-        api.appendText("\nsynchronization: {fullReloadInterval: 250ms, initialDataTimeout: 1ms, inactivityTimeout: 1ms}")
+        api.appendText("\nrequiredWorkers: [main, gate]\nsynchronization: {fullReloadInterval: 250ms, initialDataTimeout: 1ms, inactivityTimeout: 1ms}")
         runApi("serve") { process ->
             awaitStartup(process)
             AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
@@ -406,18 +428,35 @@ class ApiProcessTest {
                     assertEquals(4L, first.throughSequence)
                     val frames = client.eventFeed("practice", first.id).toList().filterIsInstance<WorkerFrame.Update>()
                     verifyReferenceState(reference, frames.map { it.data })
-                    // The plugin caches the main XML document for five seconds.
-                    assertTrue(file.toFile().delete())
-                    awaitCondition { client.contestStatus("practice").synchronization?.requestFailed == true }
-                    assertEquals(first, client.generations("practice").single())
-                    assertEquals(200, status(internal, "/health/ready"))
-                    file.writeText(xml.replace("accepted=\"no\" outcome=\"wrong-answer\"", "accepted=\"yes\""))
-                    awaitCondition { client.generation("practice", first.id).throughSequence > first.throughSequence }
-                    val update = client.eventFeed("practice", first.id, first.throughSequence).toList()
-                        .filterIsInstance<WorkerFrame.Update>().single().data as Run
-                    assertEquals("101", update.id)
-                    assertEquals("AC", (update.result as Result.Icpc).verdict.shortName)
-                    assertEquals(false, client.contestStatus("practice").synchronization?.requestFailed)
+                    withMain {
+                        awaitCondition { client.workers("practice").sessions.singleOrNull()?.progress?.committedThrough == first.throughSequence }
+                        assertEquals(503, status(internal, "/health/ready"))
+                        // The plugin caches the main XML document for five seconds.
+                        assertTrue(file.toFile().delete())
+                        awaitCondition { client.contestStatus("practice").synchronization?.requestFailed == true }
+                        assertEquals(first, client.generations("practice").single())
+                        assertEquals(503, status(internal, "/health/ready"))
+                        file.writeText(xml.replace("accepted=\"no\" outcome=\"wrong-answer\"", "accepted=\"yes\""))
+                        awaitCondition { client.generation("practice", first.id).bufferedCount == 1L }
+                        assertEquals(first.copy(bufferedCount = 1), client.generation("practice", first.id))
+                        assertEquals(listOf<WorkerFrame>(WorkerFrame.SyncComplete(4)), client.eventFeed("practice", first.id, 4).toList())
+                        assertEquals(503, status(internal, "/api/v1/contests/practice/submissions"))
+                        val gate = client.register("practice", WorkerRegistration("gate", "gate-reg", false, emptyList()))
+                        client.completeWork("practice", first.id, "gate", CheckpointWrite(gate.sessionId, SequenceRange(1, 4), emptyList()))
+                        awaitCondition { status(internal, "/health/ready") == 200 }
+                        assertEquals(first.copy(state = GenerationState.ACTIVE, throughSequence = 5), client.generation("practice", first.id))
+                        assertEquals(WorkerFrame.SyncComplete(5, 4), client.eventFeed("practice", first.id, 4).toList().last())
+                        val history = client.submissionHistory("practice", "101")
+                        assertEquals(listOf("WA", "AC"), history.map { (it.submission.result as Result.Icpc).verdict.shortName })
+                        assertEquals(5, history.last().sequence)
+                        awaitCondition { client.activeScoreboard("practice").throughSequence == 5L }
+                        val update = client.eventFeed("practice", first.id, first.throughSequence).toList()
+                            .filterIsInstance<WorkerFrame.Update>().single().data as Run
+                        assertEquals("101", update.id)
+                        assertEquals("AC", (update.result as Result.Icpc).verdict.shortName)
+                        assertEquals(false, client.contestStatus("practice").synchronization?.requestFailed)
+                        assertEquals(update, client.submissions("practice").single { it.id == "101" })
+                    }
                 }
             }
             process.destroy()
@@ -468,22 +507,24 @@ class ApiProcessTest {
                         assertTrue(client.generations("practice").isEmpty())
                         upstream.feed.add(restore)
                         awaitCondition { sync().phase == "live" }
-                        assertEquals(200, status(internal, "/health/ready"))
-                        val candidate = client.generations("practice").single()
-                        val frames = client.eventFeed("practice", candidate.id).toList().filterIsInstance<WorkerFrame.Update>()
-                        val changes = frames.map { it.data }.filterIsInstance<Run>().filter { it.id == "101" }
-                        verifyReferenceState(reference, frames.map { it.data })
-                        assertEquals(listOf("WA", "AC", "WA"), changes.map { (it.result as Result.Icpc).verdict.shortName })
-                        upstream.fail = true
-                        awaitCondition { sync().requestFailed }
-                        assertEquals(0, sync().persistent)
-                        upstream.rest = lines - lines[11] + wrong
-                        upstream.fail = false
-                        awaitCondition { sync().persistent == 1 }
-                        assertEquals(candidate, client.generations("practice").single())
-                        upstream.feed.add(wrong.replace("\"18\"", "\"20\""))
-                        awaitCondition { sync().discrepancies == 0 }
-                        assertEquals(candidate.throughSequence + 1, client.generation("practice", candidate.id).throughSequence)
+                        withMain {
+                            awaitCondition { status(internal, "/health/ready") == 200 }
+                            val candidate = client.generations("practice").single()
+                            val frames = client.eventFeed("practice", candidate.id).toList().filterIsInstance<WorkerFrame.Update>()
+                            val changes = frames.map { it.data }.filterIsInstance<Run>().filter { it.id == "101" }
+                            verifyReferenceState(reference, frames.map { it.data })
+                            assertEquals(listOf("WA", "AC", "WA"), changes.map { (it.result as Result.Icpc).verdict.shortName })
+                            upstream.fail = true
+                            awaitCondition { sync().requestFailed }
+                            assertEquals(0, sync().persistent)
+                            upstream.rest = lines - lines[11] + wrong
+                            upstream.fail = false
+                            awaitCondition { sync().persistent == 1 }
+                            assertEquals(candidate, client.generations("practice").single())
+                            upstream.feed.add(wrong.replace("\"18\"", "\"20\""))
+                            awaitCondition { sync().discrepancies == 0 }
+                            assertEquals(candidate.throughSequence + 1, client.generation("practice", candidate.id).throughSequence)
+                        }
                     }
                 }
                 process.destroy()
@@ -515,9 +556,13 @@ class ApiProcessTest {
                         val hidden = runs(0).filter { it.contestTimeMs >= 420000 }
                         assertEquals(2, hidden.size)
                         assertTrue(hidden.all { it.result is Result.Pending && it.testedTimeMs == null })
-                        upstream.rest = upstream.rest.map { it.replace("\"ended\":", "\"thawed\":\"2024-04-18T15:01:00Z\",\"ended\":") }
-                        awaitCondition { client.generation("practice", first.id).throughSequence == first.throughSequence + 2 }
-                        assertEquals(listOf("AC", "AC"), runs(first.throughSequence).map { (it.result as Result.Icpc).verdict.shortName })
+                        withMain {
+                            awaitCondition { status(internal, "/health/ready") == 200 }
+                            assertTrue(client.submissions("practice").filter { it.contestTimeMs >= 420000 }.all { it.result is Result.Pending })
+                            upstream.rest = upstream.rest.map { it.replace("\"ended\":", "\"thawed\":\"2024-04-18T15:01:00Z\",\"ended\":") }
+                            awaitCondition { client.generation("practice", first.id).throughSequence == first.throughSequence + 2 }
+                            assertEquals(listOf("AC", "AC"), runs(first.throughSequence).map { (it.result as Result.Icpc).verdict.shortName })
+                        }
                     }
                 }
                 process.destroy()

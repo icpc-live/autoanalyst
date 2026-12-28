@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API stores private standings and individual analysis results and tracks each worker’s durable progress. Activation is still ahead. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. Commentary comes in M3. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -34,7 +34,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.3.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh database for this revision because the canonical schema changed in M2.4.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -49,7 +49,7 @@ Both commands load native live-v3 configuration when `ingestion` is present. Omi
 
 - `settingsFile` selects a [CDS source](examples/config/cds/settings.json). For a local CLICS replay, set `source` to the NDJSON path relative to the settings file and set both `eventFeedPath` and `eventFeedName` to empty strings. For a connected contest use [HTTP CLICS](#follow-a-clics-server) or [full reloads](#poll-a-full-reload-source).
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
-- `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Rules run on native metadata in order. A change to the effective configuration starts a new generation even when the resulting labels are identical. Keep secrets out of tuning files.
+- `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Rules run on native metadata in order. A change to the effective configuration replaces a staged generation even when the resulting labels are identical. Keep secrets out of tuning files.
 
 Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 
@@ -60,7 +60,7 @@ curl -i http://127.0.0.1:8100/health/live
 curl -i http://127.0.0.1:8100/health/ready
 ```
 
-Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and successful initial synchronization for a connected source. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
+Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 returns 404 for all paths until the commentary routes arrive in M3.
 
 The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
 
@@ -104,9 +104,9 @@ Set `ingestion.tuningFiles` to `[cds/advanced.json]` so the example uses label A
 
 ### Replay a staged generation
 
-For local files, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. This step never activates standings or publishes commentary.
+For local files, `serve` validates the NDJSON events and collects the native updates before opening the listeners. It commits a complete private generation in one transaction. An unchanged normalized replay reuses the generation and its cursors. A changed replay replaces the staged generation and marks the old one `aborted`. A failed import leaves the previous generation intact. After activation, a different replay or changed tuning stops startup with `active_reconciliation_required` and preserves the active data. Replacement of an active generation comes in M4.
 
-`GET /generations` lists the newest generation first. Use the `id` of the `staged` entry in both following requests. This example assumes a fresh database.
+`GET /generations` lists the newest generation first. Use the `id` of the `staged` or `active` entry in both following requests. This example assumes a fresh database.
 
 ```sh
 base=http://127.0.0.1:8100/api/v1/contests/practice
@@ -117,7 +117,7 @@ curl -N "$base/generations/1/event-feed?after=2"
 
 The `application/x-ndjson` feed starts at sequence 1 by default. `after` skips positions through the last applied sequence. [Update frames](api/src/test/resources/contracts/v1/worker-run.json) carry a complete resource replacement. The [final marker](api/src/test/resources/contracts/v1/sync-complete.json) repeats the generation's `throughSequence` and closes this finite stream. An end-of-file before the marker is a failed replay. A cursor at the boundary returns the marker alone. Invalid or future cursors return HTTP 400, unknown generations 404 and aborted feeds 410.
 
-Each request captures a fixed, committed upper sequence, including for a connected source. To read later updates, reconnect at the last applied position. The shared worker activation boundary comes in M2.
+Each request captures a fixed, committed upper sequence, including for a connected source. To read later updates, reconnect at the last applied position. While staged, `throughSequence` stays at `boundarySequence`. Later inputs accumulate in `bufferedCount`. After activation, `throughSequence` includes those inputs and the marker includes `boundarySequence` whenever the two positions differ.
 
 The reference file produces five updates with the pinned loader. It can coalesce intermediate submissions and verdicts during preload. The log contains only observed changes. Runs submitted at or after the effective freeze stay pending until the source explicitly reports thaw. The API then re-reads the file for the current verdicts. Finalization alone leaves these runs pending.
 
@@ -135,7 +135,7 @@ suspend fun main() {
 }
 ```
 
-Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), [scoreboard routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ScoreboardRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
+Update the [wire models](api-model/src/main/kotlin/org/icpclive/autoanalyst/model), [contest routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ContestRoutes.kt), [generation routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/GenerationRoutes.kt), [active routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ActiveRoutes.kt), [worker routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/WorkerRoutes.kt), [scoreboard routes](api/src/main/kotlin/org/icpclive/autoanalyst/api/ScoreboardRoutes.kt), client and [contract fixtures](api/src/test/resources/contracts/v1) together. The packaged API tests compare the JSON responses, generated examples and Kotlin decoding.
 
 ## Run Katalyzer
 
@@ -150,19 +150,38 @@ worker=katalyzer/build/install/katalyzer/bin/katalyzer
 
 Check `curl http://127.0.0.1:8100/api/v1/contests/practice/workers`. With the reference contest, `main` should own the scoreboard and reach `receivedThrough: 5`. The worker logs `replay_complete` with three submissions. The scoreboard owner then logs `scoreboard_accepted` and separately confirms completed work. On a fresh database look for `checkpoint_accepted`, `progress.committedThrough: 5`, `progress.lag: 0` and an empty `progress.incomplete` list. A restarted worker still replays from zero and skips already committed ranges.
 
-Read the [staged scoreboard](api/src/test/resources/contracts/v1/scoreboard.json) on the internal listener, substituting the generation ID from `/workers`.
+Read the [generation scoreboard](api/src/test/resources/contracts/v1/scoreboard.json) on the internal listener, substituting the generation ID from `/workers`.
 
 ```sh
 curl http://127.0.0.1:8100/api/v1/contests/practice/generations/1/scoreboard
 ```
 
-The endpoint returns HTTP 404 until the first complete snapshot arrives. South (team `2`) leads with `penaltyMs: 420000`. North (team `1`) has `1920000` after one wrong attempt. The worker sends complete gzip-compressed snapshots. It refreshes on new data and on each contest minute, coalescing bursts with `scoreboardMinInterval` (default `2s` of wall time). The active contest route and activation checks come later.
+The endpoint returns HTTP 404 until the first complete snapshot arrives. South (team `2`) leads with `penaltyMs: 420000`. North (team `1`) has `1920000` after one wrong attempt. The worker sends complete gzip-compressed snapshots. It refreshes on new data and on each contest minute, coalescing bursts with `scoreboardMinInterval` (default `2s` of wall time).
 
 To try a second worker, create `workers/extra.yaml` with `scoreboard: false` and run the same command with `--worker extra`. Each worker replays the whole generation. A worker can also declare rule ownership, for example `rules: [{type: sample, version: v1}]`. These declarations reserve rule IDs. Until M3 implements rule execution, a worker with declared rules leaves its work incomplete. Use the example `main` with an empty rule list to exercise automatic scoreboard checkpoints.
 
+### Check first activation
+
+The API waits for the current scoreboard owner to deliver standings at the initial boundary and for every `requiredWorkers` entry to complete all inputs through that point. The example requires `main`. Even with an empty list, a scoreboard is required. A session whose last heartbeat is older than `synchronization.workerHeartbeatTimeout` (default `10s`) cannot satisfy the gate. It retains ownership until released or explicitly replaced. Optional workers can join later.
+
+At `generation_active` the API exposes the buffered updates in order. Workers resume from the boundary. A worker outage after activation can cause lag but leaves the last complete scoreboard available. Compare its `throughSequence` with `state.generation.throughSequence`.
+
+```sh
+base=http://127.0.0.1:8100/api/v1/contests/practice
+curl -i http://127.0.0.1:8100/health/ready
+curl "$base/state"
+curl "$base/teams"
+curl "$base/problems"
+curl "$base/submissions"
+curl "$base/submissions/102/history"
+curl "$base/scoreboard"
+```
+
+These internal routes return HTTP 503 until the contest is active. Submission history contains visible revisions in generation sequence order. A hidden or unknown submission returns an empty list.
+
 ### Check worker progress
 
-`GET /api/v1/contests/practice/workers` shows the latest heartbeat and observed position for each session. During staged replay, `progress` reports the generation, input head, contiguous committed position, lag and unfinished ranges. Compare `receivedThrough` and `committedThrough` within the same generation. If reception is current and the checkpoint trails, inspect the first gap and the worker logs. For example, [this worker](api/src/test/resources/contracts/v1/worker-progress.json) has finished 3–5 but still needs 1–2. The checkpoint stays at zero until the worker closes that gap.
+`GET /api/v1/contests/practice/workers` shows the latest heartbeat and observed position for each session. During replay and live operation, `progress` reports the generation, input head, contiguous committed position, lag and unfinished ranges. Compare `receivedThrough` and `committedThrough` within the same generation. If reception is current and the checkpoint trails, inspect the first gap and the worker logs. For example, [this worker](api/src/test/resources/contracts/v1/worker-progress.json) has finished 3–5 but still needs 1–2. The checkpoint stays at zero until the worker closes that gap.
 
 The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-completion-in-m23) describes independent writes, retries and how to confirm inputs that need no output.
 

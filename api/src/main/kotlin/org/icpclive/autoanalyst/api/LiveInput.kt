@@ -80,7 +80,7 @@ internal class LiveInput(private val store: GenerationStore) {
         val previous = generation
         generation = if (previous == null) {
             store.stage(changes).also {
-                log.atInfo().addKeyValue("generation", it.id).addKeyValue("throughSequence", it.throughSequence).log("generation_staged")
+                log.atInfo().addKeyValue("generation", it.id).addKeyValue("throughSequence", it.throughSequence).log("generation_${it.state.name.lowercase()}")
             }
         } else {
             store.append(previous, changes)

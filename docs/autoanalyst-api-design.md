@@ -171,7 +171,7 @@ The durable input is the sequence of visibility-safe normalized updates observed
 
 For [finite replay](../README.md#replay-a-staged-generation), read one unchanging local CLICS file. Check the events with the pinned version-specific decoder first because the native loader can skip malformed input. Ignore the loader's initial placeholder metadata. Give the local flow 120 seconds to finish so a retry loop cannot block startup indefinitely. A successful collection supplies a complete candidate in memory before any event is written. These limits and the finite end-of-input rule apply only to local replay.
 
-Serialize imports on the contest row. Allocate contiguous positions from one in observed order, suppressing unchanged replacements of each resource. Commit the [generation, boundary and log](../api/src/main/resources/schema.sql) together. The `generation_state` view selects the latest metadata and latest replacement per submission. The same indexed log preserves observed history. Comparing the ordered payloads excludes local recording timestamps, so identical replay preserves the staged generation across restarts. A different replay aborts the previous candidate atomically with its replacement.
+Serialize imports on the contest row. Allocate contiguous positions from one in observed order, suppressing unchanged replacements of each resource. Commit the [generation, boundary and log](../api/src/main/resources/schema.sql) together. The `generation_state` view selects the latest metadata and latest replacement per submission. The same indexed log preserves observed history. Comparing the ordered payloads excludes local recording timestamps, so identical replay preserves a staged or active generation across restarts. A different replay aborts the previous candidate atomically with its replacement. If the generation is already active, M2.4 preserves it and stops on changed input or tuning. M4 adds reconciliation and replacement.
 
 ### Tuning and freeze
 
@@ -212,7 +212,7 @@ Two configurable failure timers apply to CLICS startup and rebuilds.
 
 On either timeout, record a safe diagnostic with the phase, elapsed time and available discrepancies, keep the candidate inactive and **terminate the API with an error for immediate investigation**. Do not automatically restart, retarget or activate. Neither timer applies to ordinary live operation or full-reload polls.
 
-The [HTTP implementation](../README.md#follow-a-clics-server) also fails startup if the fixed target cannot be fetched. It ignores the native loader's initial placeholder metadata. Until M2 seals an activation boundary, each worker replay reads through the committed head captured at request time. New batches advance that head transactionally under a generation, tuning and expected-position check.
+The [HTTP implementation](../README.md#follow-a-clics-server) also fails startup if the fixed target cannot be fetched. It ignores the native loader's initial placeholder metadata. Each worker replay reads through the visible head captured at request time. New batches advance that head transactionally under a generation, tuning and expected-position check.
 
 Compatibility is an operating assumption. Separate REST responses may describe different instants. A replay may never contain an observed intermediate state, or may briefly match and then diverge. Unrelated changes can postpone the inactivity timeout indefinitely. Expose outstanding discrepancies and elapsed time.
 
@@ -242,6 +242,12 @@ sequenceDiagram
 ```
 
 After source synchronization, incorporate concurrent updates through a defined sequence `B`. Durably buffer later input without advancing the candidate state exposed at `B`. Workers can process staged input before cutover. The API exposes the boundary both in generation metadata and in the ordered stream for reconnecting workers.
+
+**First activation in M2.4.** The first complete import seals `boundarySequence`. Subsequent input advances `ingested_sequence` in the same ordered PostgreSQL log. While staged, `throughSequence` stays at the boundary and `bufferedCount` reports the difference. The current-state view, worker stream and authorized write ranges all stop at that visible head. A finite `sync-complete` frame carries the request head and the original `boundarySequence`, which defaults to the head when absent.
+
+The API locks the contest, current worker sessions and generation in that order. It checks the current scoreboard owner's snapshot at the boundary and compatible contiguous coverage for each required worker. A missing or stale session blocks its required role. The default `synchronization.workerHeartbeatTimeout` is 10 seconds and affects only this check. No role expires automatically. After activation, lagging workers catch up from the same log.
+
+One transaction switches the generation to `active` and exposes the full ingested head. This drains the buffer without copying events. An append racing that commit takes the same generation lock and retains its sequence. Internal `/state` includes the generation and effective metadata. The team, problem, submission and submission history routes select visible data from that generation. `/scoreboard` serves its last accepted snapshot, which can trail the new input head. These reads return HTTP 503 before first activation. See the [operator checks](../README.md#check-first-activation).
 
 Activation requires accepted results and contiguous checkpoints through `B` from all required workers, an authoritative scoreboard at `B` and reconciliation of the covered rule scopes. Optional workers may lag. Preserve unverified results outside completed scopes. If synchronization evidence becomes unreliable, revalidate or abandon the candidate. A failed required worker blocks activation.
 
@@ -298,7 +304,7 @@ For example, if sequences 103 and 104 finish before 100–102, their results may
 
 ### Durable completion in M2.3
 
-The internal API accepts two independent operations. Each verifies the current session and its responsibilities under a database lock and checks the staged generation and input bounds in the same transaction.
+The internal API accepts two independent operations. Each verifies the current session and its responsibilities under a database lock and checks the staged or active generation and input bounds in the same transaction.
 
 | Request | Meaning |
 |---|---|
@@ -309,7 +315,7 @@ An evaluation is unique within a contest and generation by input sequence, rule 
 
 For each range the worker lists every assigned rule exactly once and names the complete set of evaluated `(sequence, subject)` pairs for that rule. The API verifies exact agreement with stored results. An empty list explicitly declares that the rule had no subjects in this range. A subject evaluated with zero candidates still needs a result. A failed or deferred evaluation leaves its input incomplete. Katalyzer determines applicability and the required subjects. The API also requires a scoreboard from the submitting session covering the range if it owns that role. Missing work returns HTTP 409 and leaves progress unchanged.
 
-PostgreSQL merges successfully verified ranges with `int8multirange`. The first missing sequence minus one is `committedThrough`, or the generation head if all inputs are complete. `lag` is the head minus that checkpoint, so it includes work completed beyond a gap. `incomplete` lists only the actual gaps. `GET /workers` includes this information in each current session’s `progress` when a staged generation is available. Heartbeats track reception independently.
+PostgreSQL merges successfully verified ranges with `int8multirange`. The first missing sequence minus one is `committedThrough`, or the generation head if all inputs are complete. `lag` is the head minus that checkpoint, so it includes work completed beyond a gap. `incomplete` lists only the actual gaps. `GET /workers` includes this information in each current session’s `progress` when a staged or active generation is available. Heartbeats track reception independently.
 
 The worker ID, scoreboard responsibility and sorted rule assignments define checkpoint compatibility within a generation. Reordering rules preserves progress. Changing an assignment starts separate coverage. A new session rebuilds in-memory state from zero, reuses matching results and explicitly acknowledges unfinished ranges. In M2.3 the packaged worker acknowledges scoreboard-only work after the API accepts the snapshot and confirms empty work after replay when it has no responsibilities. Workers with rule declarations await rule execution in M3.
 
@@ -607,7 +613,7 @@ Use structured JSON logs with rotation in production and readable local output i
 
 Expose liveness, readiness and progress independently through internal health and status resources. The API accepts worker connections before generation activation. A quiet contest is normal. iCAT displays status and a persistent connection warning even when the API cannot serve diagnostics.
 
-Use `GET /health/live` and `GET /health/ready` at the root of the internal listener, outside the contest namespace. Return HTTP 200 when healthy and 503 when unavailable. Initial process readiness requires both listeners and a working database connection. Extend readiness with required worker activation in M2. Worker registration must remain reachable during synchronization.
+Use `GET /health/live` and `GET /health/ready` at the root of the internal listener, outside the contest namespace. Return HTTP 200 when healthy and 503 when unavailable. Readiness requires both listeners, a working database connection and, for an ingested contest, source synchronization and an active generation. Worker registration must remain reachable during synchronization.
 
 | Area | Useful evidence |
 |---|---|

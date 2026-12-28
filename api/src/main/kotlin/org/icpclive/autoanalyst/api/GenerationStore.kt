@@ -11,10 +11,14 @@ import java.sql.ResultSet
 
 private const val PAGE_SIZE = 128
 
-private fun ResultSet.generation() = Generation(
+private val Generation.ingestedSequence get() = throughSequence + bufferedCount
+
+internal fun ResultSet.generation() = Generation(
     getLong("id"),
     GenerationState.valueOf(getString("state").uppercase()),
     getLong("through_sequence"),
+    getLong("boundary_sequence"),
+    getLong("ingested_sequence") - getLong("through_sequence"),
 )
 
 internal class GenerationStore(private val database: Database, private val contestId: String, private val tuning: Tuning = Tuning()) {
@@ -40,15 +44,19 @@ internal class GenerationStore(private val database: Database, private val conte
         handle.createQuery("SELECT id FROM contest WHERE id = :contest FOR UPDATE")
             .bind("contest", contestId).mapTo(String::class.java).one()
 
-        val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state = 'staged'")
+        val previous = handle.createQuery("SELECT * FROM generation WHERE contest_id = :contest AND state IN ('staged', 'active') FOR UPDATE")
             .bind("contest", contestId)
             .map { row, _ -> row.generation() to row.getString("tuning_hash") }.findOne().orElse(null)
         if (previous != null) {
             if (previous.second == tuning.hash && matches(handle, previous.first, events)) return@transaction previous.first
+            if (previous.first.state == GenerationState.ACTIVE) {
+                log.error("active_reconciliation_required")
+                error("Replacing an active generation requires reconciliation")
+            }
             handle.execute("UPDATE generation SET state = 'aborted' WHERE contest_id = ? AND id = ?", contestId, previous.first.id)
         }
         val generation = handle.createQuery(
-            "INSERT INTO generation(contest_id, state, through_sequence, tuning, tuning_hash) VALUES (:contest, 'staged', :size, CAST(:tuning AS jsonb), :hash) RETURNING *",
+            "INSERT INTO generation(contest_id, state, boundary_sequence, ingested_sequence, tuning, tuning_hash) VALUES (:contest, 'staged', :size, :size, CAST(:tuning AS jsonb), :hash) RETURNING *",
         ).bind("contest", contestId).bind("size", events.size)
             .bind("tuning", tuning.json).bind("hash", tuning.hash).map { row, _ -> row.generation() }.one()
 
@@ -62,15 +70,15 @@ internal class GenerationStore(private val database: Database, private val conte
         return database.transaction { handle ->
             val updated = handle.createQuery(
                 """
-                UPDATE generation SET through_sequence = through_sequence + :size
-                WHERE contest_id = :contest AND id = :id AND state = 'staged'
-                  AND through_sequence = :head AND tuning_hash = :hash
+                UPDATE generation SET ingested_sequence = ingested_sequence + :size
+                WHERE contest_id = :contest AND id = :id AND state IN ('staged', 'active')
+                  AND ingested_sequence = :head AND tuning_hash = :hash
                 RETURNING *
                 """.trimIndent(),
             ).bind("contest", contestId).bind("id", generation.id).bind("size", changes.size)
-                .bind("head", generation.throughSequence).bind("hash", tuning.hash)
+                .bind("head", generation.ingestedSequence).bind("hash", tuning.hash)
                 .map { row, _ -> row.generation() }.one()
-            insert(handle, generation.id, generation.throughSequence, changes)
+            insert(handle, generation.id, generation.ingestedSequence, changes)
             updated
         }
     }
@@ -96,10 +104,11 @@ internal class GenerationStore(private val database: Database, private val conte
     }
 
     private fun matches(handle: Handle, generation: Generation, events: List<Observation>): Boolean {
-        if (generation.throughSequence != events.size.toLong()) return false
+        if (generation.ingestedSequence != events.size.toLong()) return false
+        val full = generation.copy(throughSequence = generation.ingestedSequence, bufferedCount = 0)
         var cursor = 0L
-        while (cursor < generation.throughSequence) {
-            for (frame in page(handle, generation, cursor)) {
+        while (cursor < full.throughSequence) {
+            for (frame in page(handle, full, cursor)) {
                 if (frame.data != events[cursor.toInt()].data || frame.original != events[cursor.toInt()].original) return false
                 cursor = frame.sequence
             }
