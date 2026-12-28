@@ -1,0 +1,168 @@
+package org.icpclive.autoanalyst.katalyzer
+
+import org.icpclive.autoanalyst.adapter.ScoringState
+import org.icpclive.autoanalyst.model.v1.AnalysisCandidate
+import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
+import org.icpclive.autoanalyst.model.v1.CommentaryPriority
+import org.icpclive.autoanalyst.model.v1.ContestMetadata
+import org.icpclive.autoanalyst.model.v1.Result
+import org.icpclive.autoanalyst.model.v1.Run
+import org.icpclive.autoanalyst.model.v1.Scoring
+import org.icpclive.autoanalyst.model.v1.WorkerFrame
+
+// Null means the input has no applicable subject. An evaluation with no
+// candidates is a positive declaration that the subject produced nothing.
+internal fun interface Rule {
+    fun evaluate(change: RunChange): Evaluation?
+}
+
+internal data class Evaluation(val subject: String, val candidates: List<AnalysisCandidate>)
+
+internal class RunChange(
+    val before: ScoringState?,
+    val after: ScoringState,
+    val run: Run,
+    val trigger: Boolean,
+    val freezeTimeMs: Long?,
+) {
+    val previous = before?.submission(run.id)
+    val key = "submission:${run.id}"
+    val team = "{team:${run.teamId}}"
+    val problem = "{problem:${run.problemId}}"
+    val standing by lazy { after.standing(run) }
+
+    fun empty() = Evaluation(key, emptyList())
+
+    fun message(
+        text: String,
+        priority: CommentaryPriority,
+        tags: List<String> = emptyList(),
+        identity: String = key,
+    ) = Evaluation(
+        identity,
+        listOf(
+            AnalysisCandidate(
+                identity,
+                run.testedTimeMs ?: run.contestTimeMs,
+                text,
+                listOf(run.teamId),
+                listOf(run.problemId),
+                listOf(run.id),
+                priority,
+                tags,
+            ),
+        ),
+    )
+}
+
+// One upstream update can cause live-v3 to correct several computed runs.
+// Evaluate the net change per run after all derived updates have settled.
+internal class RuleEngine(private val rules: List<ConfiguredRule>, private val committedThrough: Long = 0) {
+    private var metadata: ContestMetadata? = null
+    private var metadataAt = 0L
+    private var last: ScoringState? = null
+    private val revisions = mutableMapOf<String, Long>()
+
+    fun apply(frame: WorkerFrame.Update, state: ScoringState): List<AnalysisOutcome> {
+        val input = frame.data
+        if (input is ContestMetadata) {
+            metadata = input
+            metadataAt = frame.sequence
+        }
+        val info = checkNotNull(metadata)
+        val before = last
+        last = state
+        val results = mutableListOf<AnalysisOutcome>()
+        // Rebuild state and input provenance from zero even when a compatible
+        // checkpoint already covers the rules for the beginning of this replay.
+        if (frame.sequence > committedThrough && info.scoring == Scoring.ICPC) {
+            for (id in state.changedRunIds.sorted()) {
+                val run = checkNotNull(state.submission(id))
+                val change = RunChange(before, state, run, id == (input as? Run)?.id, info.freezeTimeMs)
+                for ((assignment, rule) in rules) {
+                    val evaluation = rule.evaluate(change) ?: continue
+                    // The previous head identifies the complete standings input.
+                    // Retain direct metadata and submission references as well.
+                    val dependencies = listOfNotNull(metadataAt, revisions[id], frame.sequence - 1, frame.sequence)
+                        .filter { it > 0 }.distinct().sorted()
+                    results.add(AnalysisOutcome(frame.sequence, assignment, evaluation.subject, dependencies, evaluation.candidates))
+                }
+            }
+        }
+        if (input is Run) revisions[input.id] = frame.sequence
+        return results
+    }
+}
+
+private fun Run.firstSolve(): Boolean {
+    val verdict = result as? Result.Icpc ?: return false
+    return !isHidden && verdict.verdict.accepted && verdict.isFirstToSolveRun
+}
+
+internal object ProblemFirstSolved : Rule {
+    override fun evaluate(change: RunChange): Evaluation? = with(change) {
+        val wasFirst = previous?.firstSolve() == true
+        if (!run.firstSolve()) return if (wasFirst) empty() else null
+        if (wasFirst && previous.teamId == run.teamId && previous.problemId == run.problemId &&
+            previous.contestTimeMs == run.contestTimeMs && previous.testedTimeMs == run.testedTimeMs
+        ) {
+            return null
+        }
+        message("$team is the first team to solve problem $problem", CommentaryPriority.BREAKING)
+    }
+}
+
+internal class RankingChange(val breaking: Int, val normal: Int) : Rule {
+    override fun evaluate(change: RunChange): Evaluation? = with(change) {
+        val result = run.result as? Result.Icpc ?: return null
+        if (!trigger || run.isHidden || result.verdict == (previous?.result as? Result.Icpc)?.verdict) return null
+        val row = standing ?: return null
+        val old = before?.standing(run)
+        if (row.rank <= 0 || (old?.solved == true) == row.solved) return empty()
+        val rank = when (row.rank) {
+            1 -> "leading the competition"
+            2 -> "the runner-up"
+            else -> "at rank ${row.rank}"
+        }
+        if (!row.solved) {
+            return message("$team is now $rank after $problem was rejudged", CommentaryPriority.BREAKING, identity = "$key:lost")
+        }
+        val priority = when {
+            row.rank <= breaking -> CommentaryPriority.BREAKING
+            row.rank <= normal -> CommentaryPriority.NORMAL
+            else -> CommentaryPriority.LOW
+        }
+        val solved = row.score.toInt()
+        val text = when {
+            old == null || old.score == 0.0 -> "$team solves its first problem, $problem, and is now $rank"
+            row.rank == 1 && old.rank == 1 -> "$team extends its lead by solving $problem. It has now solved $solved problems"
+            else -> "$team solves $problem and is now $rank with $solved problems solved"
+        }
+        message(text, priority, listOf("accepted"), "$key:solved")
+    }
+}
+
+internal class RankPredictor(private val threshold: Int, private val frozenThreshold: Int) : Rule {
+    override fun evaluate(change: RunChange): Evaluation? = with(change) {
+        // A judgement is not a new evaluation of the historical prediction.
+        if (!trigger || previous != null || run.isHidden || run.result !is Result.Pending) return null
+        val row = standing ?: return null
+        if (row.rank <= 0) return empty()
+        val tags = listOf("submission")
+        val submitted = "$team submitted a solution for $problem"
+        if (row.solved) return message("Despite already having solved it, $submitted", CommentaryPriority.LOW, tags)
+        if (freezeTimeMs != null && run.contestTimeMs >= freezeTimeMs) {
+            return if (row.rank <= frozenThreshold) message(submitted, CommentaryPriority.LOW, tags) else empty()
+        }
+        if (row.pendingAttempts > 1) return empty()
+        val projected = after.optimisticRank(run.teamId)
+        if (projected !in 1..threshold) return empty()
+        val prediction = when {
+            projected == 1 && row.rank == 1 && row.score > 0 -> "extend their lead"
+            projected == 1 -> "lead the competition"
+            projected == 2 -> "become the runner-up"
+            else -> "reach rank $projected"
+        }
+        message("$submitted. If correct, they might $prediction", CommentaryPriority.NORMAL, tags)
+    }
+}

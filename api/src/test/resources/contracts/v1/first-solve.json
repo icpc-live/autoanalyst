@@ -1,0 +1,19 @@
+{
+  "sequence": 3,
+  "rule": {
+    "ruleId": "ProblemFirstSolved",
+    "version": "v1",
+    "configHash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  "subject": "submission:102",
+  "dependencies": [1, 2, 3],
+  "candidates": [{
+    "logicalKey": "submission:102",
+    "contestTimeMs": 425000,
+    "message": "{team:2} is the first team to solve problem {problem:bridges}",
+    "teamIds": ["2"],
+    "problemIds": ["bridges"],
+    "submissionIds": ["102"],
+    "priority": "BREAKING"
+  }]
+}

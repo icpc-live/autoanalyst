@@ -9,10 +9,13 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.AutoAnalystClient
+import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.PenaltyRounding
 import org.icpclive.autoanalyst.model.v1.Phase
+import org.icpclive.autoanalyst.model.v1.ResultRef
+import org.icpclive.autoanalyst.model.v1.RuleCompletion
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
@@ -66,9 +69,11 @@ class WorkerTest {
 
     @Test
     fun interruptedReplayResumesAndNewGenerationStartsAtZero() {
-        val worker = WorkerRegistration("main", "launch", true, emptyList())
-        val session = Json.encodeToString(WorkerSession("session", "main", true, emptyList(), Instant.fromEpochSeconds(0), null, 0))
-        val update = Json.encodeToString<WorkerFrame>(WorkerFrame.Update(1, metadata)) + "\n"
+        val predictor = RuleConfig("RankPredictor", "v1").configure("rules")
+        val worker = WorkerRegistration("main", "launch", true, listOf(predictor.assignment))
+        val session = Json.encodeToString(WorkerSession("session", "main", true, worker.rules, Instant.fromEpochSeconds(0), null, 0))
+        val update = Json.encodeToString<WorkerFrame>(WorkerFrame.Update(1, fixture("contest"))) + "\n"
+        val outcomes = ConcurrentLinkedQueue<AnalysisWrite>()
         val complete = Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(1)) + "\n"
         val registrations = ConcurrentLinkedQueue<String>()
         val feeds = ConcurrentLinkedQueue<String>()
@@ -86,6 +91,13 @@ class WorkerTest {
             var status = 200
             var type = "application/json"
             val response = when (path) {
+                "generations/2/analysis" -> {
+                    val request = Json.decodeFromString<AnalysisWrite>(body)
+                    outcomes.add(request)
+                    if (outcomes.size == 1) status = 503
+                    Json.encodeToString(ResultRef(request.outcome.sequence, request.outcome.subject))
+                }
+
                 "generations/1/scoreboard", "generations/2/scoreboard" -> {
                     if (exchange.requestMethod == "GET") {
                         status = 404
@@ -143,7 +155,7 @@ class WorkerTest {
                         3 -> update + complete
 
                         else -> {
-                            val change = WorkerFrame.Update(2, metadata.copy(name = "corrected"))
+                            val change = WorkerFrame.Update(2, fixture("run"))
                             Json.encodeToString<WorkerFrame>(change) + "\n" + Json.encodeToString<WorkerFrame>(WorkerFrame.SyncComplete(2)) + "\n"
                         }
                     }
@@ -157,7 +169,7 @@ class WorkerTest {
         try {
             AutoAnalystClient("http://127.0.0.1:${server.address.port}").use { client ->
                 runBlocking {
-                    val job = launch { Worker(client, "practice", worker, 2_000).run() }
+                    val job = launch { Worker(client, "practice", worker, 2_000, listOf(predictor)).run() }
                     withTimeout(10_000) {
                         observed.await()
                         accepted.await()
@@ -168,6 +180,11 @@ class WorkerTest {
             assertEquals(listOf(1L, 1L, 2L, 2L), writes.map { it.snapshot.generationId })
             assertEquals(writes.first(), writes.elementAt(1))
             assertEquals(checkpoints.first(), checkpoints.elementAt(1))
+            assertEquals(2, outcomes.size)
+            assertEquals(outcomes.first(), outcomes.last())
+            assertEquals("submission:s-001", outcomes.first().outcome.candidates.single().logicalKey)
+            assertEquals(listOf(RuleCompletion("RankPredictor", emptyList())), checkpoints.first().rules)
+            assertEquals(listOf(RuleCompletion("RankPredictor", listOf(ResultRef(2, "submission:s-001")))), checkpoints.last().rules)
             assertEquals(listOf(1L, 1L, 1L, 2L).map { SequenceRange(it, it) }, checkpoints.map { it.completed })
             assertEquals(listOf(1L, 1L, 1L, 2L), writes.map { it.snapshot.revision })
             assertEquals(List(2) { Json.encodeToString(worker) }, registrations.toList())

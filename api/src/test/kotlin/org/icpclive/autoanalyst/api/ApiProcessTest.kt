@@ -204,7 +204,7 @@ class ApiProcessTest {
     }
 
     private suspend fun withMain(block: suspend () -> Unit) {
-        directory.resolve("workers").createDirectories().resolve("main.yaml").writeText("scoreboard: true")
+        directory.resolve("workers").createDirectories().resolve("main.yaml").writeText(requireNotNull(javaClass.getResource("/main.yaml")).readText())
         val worker = startWorker(directory, "main", "main.log")
         try {
             block()
@@ -219,14 +219,15 @@ class ApiProcessTest {
     @Test
     fun independentWorkersReplayAndFenceAReplacedProcess() {
         val (internal, external) = ports()
-        configure(internal, external)
+        val db = TestDatabase()
+        configure(internal, external, db)
         referenceSource(directory)
         api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
         val root = directory.resolve("worker-only")
         val files = root.resolve("workers").createDirectories()
         root.resolve("common.yaml").writeText(directory.resolve("common.yaml").readText())
-        files.resolve("main.yaml").writeText("scoreboard: true")
-        files.resolve("extra.yaml").writeText("scoreboard: false\nrules: [{type: sample, version: v1}]")
+        files.resolve("main.yaml").writeText("scoreboard: true\nrules: [{type: ProblemFirstSolved, version: v1}, {type: RankPredictor, version: v1}]")
+        files.resolve("extra.yaml").writeText("scoreboard: false\nrules: [{type: RankingChange, version: v1}]")
         val workers = mutableListOf<Process>()
         fun start(worker: String, logName: String, vararg options: String) = startWorker(root, worker, logName, *options).also { workers.add(it) }
         runApi("serve") { process ->
@@ -238,7 +239,7 @@ class ApiProcessTest {
                     suspend fun caughtUp(exclude: String? = null) = sessions().let { map ->
                         map["main"]?.sessionId != exclude &&
                             map.keys == setOf("main", "extra") && map.values.all {
-                                it.generationId == generation.id && it.receivedThrough == generation.throughSequence
+                                it.generationId == generation.id && it.receivedThrough == generation.throughSequence && it.progress?.lag == 0L
                             }
                     }
                     try {
@@ -262,8 +263,8 @@ class ApiProcessTest {
                         val old = original.getValue("main")
                         assertTrue(old.scoreboard)
                         assertEquals(0, old.progress?.lag)
-                        verifyAnalysisContract(client, original.getValue("extra"))
-                        assertEquals("sample", original.getValue("extra").rules.single().ruleId)
+                        verifyRuleResults(db, old.sessionId)
+                        assertEquals("RankingChange", original.getValue("extra").rules.single().ruleId)
                         val write = ScoreboardWrite("main", old.sessionId, snapshot)
                         assertEquals(1, client.submitScoreboard("practice", write).revision)
                         val unauthorized = write.copy(workerId = "extra", sessionId = original.getValue("extra").sessionId)
@@ -274,6 +275,7 @@ class ApiProcessTest {
                         awaitCondition { caughtUp(old.sessionId) }
                         awaitCondition { board()?.revision == 2L }
                         val replacement = checkNotNull(board())
+                        verifyRuleResults(db, old.sessionId)
                         assertEquals(old.progress, sessions().getValue("main").progress)
                         assertEquals(snapshot.rows, replacement.rows)
                         assertEquals(409, assertFailsWith<ApiException> { client.submitScoreboard("practice", write) }.status)
@@ -326,7 +328,10 @@ class ApiProcessTest {
                 AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
                     runBlocking {
                         val generation = client.generations("practice").single()
-                        if (stored == null) stored = generation
+                        if (stored == null) {
+                            verifyAnalysisContract(client)
+                            stored = generation
+                        }
                         assertEquals(stored, generation)
                         val id = generation.id
                         assertEquals(Generation(id, GenerationState.STAGED, through, through), client.generation("practice", id))

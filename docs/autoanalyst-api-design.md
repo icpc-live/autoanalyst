@@ -261,7 +261,7 @@ AutoAnalyst configures a static set of required worker IDs, for example `main`. 
 
 ### Registration and liveness in M2.1
 
-The [worker command](../README.md#run-katalyzer) takes the ID from `--worker <id>` and reads `workers/<id>.yaml`. Worker IDs, rule types and versions begin with an ASCII letter or digit and may contain letters, digits, underscores, dots and hyphens up to 128 characters. For ownership testing, each rule declaration supplies `type`, `version` and optional non-secret string settings. The worker hashes the UTF-8 JSON encoding of the key-sorted settings map with SHA-256. Only the hash travels with the assignment. Rule factories and their typed settings come with rule execution.
+The [worker command](../README.md#run-katalyzer) takes the ID from `--worker <id>` and reads `workers/<id>.yaml`. Worker IDs, rule types and versions begin with an ASCII letter or digit and may contain letters, digits, underscores, dots and hyphens up to 128 characters. Each rule supplies an explicit `type`, `version` and optional `settings`. The registry validates each setting and applies typed defaults before hashing the UTF-8 JSON encoding of the key-sorted map of normalized string values with SHA-256. Only the hash travels with the rule ID and version. See [worker configuration](../README.md#configure-automatic-commentary).
 
 | Internal request | Behavior |
 |---|---|
@@ -317,9 +317,21 @@ For each range the worker lists every assigned rule exactly once and names the c
 
 PostgreSQL merges successfully verified ranges with `int8multirange`. The first missing sequence minus one is `committedThrough`, or the generation head if all inputs are complete. `lag` is the head minus that checkpoint, so it includes work completed beyond a gap. `incomplete` lists only the actual gaps. `GET /workers` includes this information in each current session’s `progress` when a staged or active generation is available. Heartbeats track reception independently.
 
-The worker ID, scoreboard responsibility and sorted rule assignments define checkpoint compatibility within a generation. Reordering rules preserves progress. Changing an assignment starts separate coverage. A new session rebuilds in-memory state from zero, reuses matching results and explicitly acknowledges unfinished ranges. In M2.3 the packaged worker acknowledges scoreboard-only work after the API accepts the snapshot and confirms empty work after replay when it has no responsibilities. Workers with rule declarations await rule execution in M3.
+The worker ID, scoreboard responsibility and sorted rule assignments define checkpoint compatibility within a generation. Reordering rules preserves progress. Changing an assignment starts separate coverage. A new session rebuilds in-memory state from zero, reuses matching results and explicitly acknowledges unfinished ranges. After replay, the worker submits a checkpoint listing the receipts for every assigned rule in the completed range. A scoreboard owner waits for the corresponding snapshot to be accepted. A coalesced snapshot covers all intermediate rule receipts through its input position. A lost response retries the same outcome or checkpoint.
 
 ## Analysis and commentary
+
+### Initial rules in M3.1
+
+The [rule engine](../katalyzer/src/main/kotlin/org/icpclive/autoanalyst/katalyzer/Rules.kt) evaluates each input after live-v3 has applied all derived changes. A single rejudgement can change first-solve status on another submission. Katalyzer compares the states immediately before and after that input, so intermediate derived events cannot generate extra candidates. The adapter keeps native rankings and optimistic calculations inside the live-v3 boundary.
+
+| ICPC rule | Evaluation and identity |
+|---|---|
+| `ProblemFirstSolved` | Gaining first-solve status yields a [candidate](../api/src/test/resources/contracts/v1/first-solve.json) under `submission:{id}`. Losing it yields a successful empty outcome for the same subject. Restoration reuses the key. |
+| `RankingChange` | A new verdict that changes solved status yields a transition under `submission:{id}:solved` or `submission:{id}:lost`. A verdict without a transition yields an empty result on the submission. |
+| `RankPredictor` | Evaluate `submission:{id}` on its first observation only when pending. Use live-v3's optimistic row for that team and normal rows for rivals. Skip projections for multiple pending attempts on one problem. At or after freeze, use the team's actual rank for a submission notice. A later judgement leaves the prediction alone. |
+
+Candidates carry stable team, problem and submission IDs, message references, priority, tags and the original tested time or submission time. The dependencies include the effective metadata position, prior submission revision when available, previous input head for the standings context and triggering input. Sequence references belong to the generation identified by the write. The API records the originating session. The resulting evaluations remain private until the commentary work in M3.2.
 
 ### Subjects, outcomes and identity
 

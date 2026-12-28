@@ -12,6 +12,7 @@ import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.ResultRef
@@ -22,7 +23,6 @@ import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerProgress
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
-import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -61,11 +61,35 @@ internal fun verifyScoreboardContract(board: Scoreboard) {
     assertEquals(sample, Json.encodeToJsonElement(board.copy(generatedAt = expected.generatedAt)))
 }
 
-internal suspend fun verifyAnalysisContract(client: AutoAnalystClient, worker: WorkerSession) {
+internal fun verifyRuleResults(db: TestDatabase, session: String) {
+    val results = db.source.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("SELECT session_id, outcome FROM analysis_result WHERE contest_id = 'practice' AND generation_id = 1 ORDER BY sequence").use { rows ->
+                buildList {
+                    while (rows.next()) add(rows.getString(1) to Json.decodeFromString<AnalysisOutcome>(rows.getString(2)))
+                }
+            }
+        }
+    }
+    val first = results.single { it.second.rule.ruleId == "ProblemFirstSolved" }
+    assertEquals(session, first.first)
+    assertEquals(fixture("first-solve"), Json.encodeToJsonElement(first.second))
+    val ranking = results.map { it.second }.filter { it.rule.ruleId == "RankingChange" }
+    assertEquals(listOf(2L, 3L, 4L), ranking.map { it.sequence })
+    assertTrue(ranking.first().candidates.isEmpty())
+    assertEquals(listOf("102", "103"), ranking.flatMap { it.candidates }.flatMap { it.submissionIds })
+    assertEquals(4, results.size)
+}
+
+internal suspend fun verifyAnalysisContract(client: AutoAnalystClient) {
+    val outcome = Json.decodeFromJsonElement<AnalysisWrite>(fixture("analysis-write"))
+    val registration = WorkerRegistration(outcome.workerId, "manual", false, listOf(outcome.outcome.rule))
+    val session = client.register("practice", registration)
+    client.heartbeat("practice", session.workerId, WorkerHeartbeat(session.sessionId, 1, 5))
+    val worker = client.workers("practice").sessions.single()
     val initial = WorkerProgress(1, 5, 0, 5, listOf(SequenceRange(1, 5)))
     assertEquals(initial, worker.progress)
     assertEquals(5, worker.receivedThrough)
-    val outcome = Json.decodeFromJsonElement<AnalysisWrite>(fixture("analysis-write"))
     val checkpoint = Json.decodeFromJsonElement<CheckpointWrite>(fixture("checkpoint-write"))
     assertEquals(fixture("analysis-write"), Json.encodeToJsonElement(outcome))
     assertEquals(fixture("checkpoint-write"), Json.encodeToJsonElement(checkpoint))
@@ -86,6 +110,7 @@ internal suspend fun verifyAnalysisContract(client: AutoAnalystClient, worker: W
     assertEquals(400, assertFailsWith<ApiException> { complete(finish.copy(completed = SequenceRange(3, 6))) }.status)
     assertEquals(409, assertFailsWith<ApiException> { client.submitAnalysis("practice", 1, outcome) }.status)
     assertEquals(409, assertFailsWith<ApiException> { complete(checkpoint) }.status)
+    client.release("practice", worker.workerId, worker.sessionId)
 }
 
 internal fun verifyReplayContract(baseUrl: String) {

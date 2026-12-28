@@ -3,7 +3,19 @@ package org.icpclive.autoanalyst.model.v1
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class AnalysisCandidate(val logicalKey: String, val contestTimeMs: Long, val message: String)
+enum class CommentaryPriority { LOW, NORMAL, BREAKING }
+
+@Serializable
+data class AnalysisCandidate(
+    val logicalKey: String,
+    val contestTimeMs: Long,
+    val message: String,
+    val teamIds: List<String> = emptyList(),
+    val problemIds: List<String> = emptyList(),
+    val submissionIds: List<String> = emptyList(),
+    val priority: CommentaryPriority = CommentaryPriority.NORMAL,
+    val tags: List<String> = emptyList(),
+)
 
 // A successful evaluation can yield zero candidates. Missing or failed work has no outcome.
 @Serializable

@@ -9,8 +9,8 @@ import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.Scoring
 import org.icpclive.autoanalyst.model.v1.Standing
+import org.icpclive.cds.RunUpdate
 import org.icpclive.cds.adapters.addComputedData
-import org.icpclive.cds.adapters.contestState
 import org.icpclive.cds.api.ContestInfo
 import org.icpclive.cds.api.ContestStatus
 import org.icpclive.cds.api.ICPCProblemResult
@@ -21,6 +21,9 @@ import org.icpclive.cds.api.RunInfo
 import org.icpclive.cds.api.TeamId
 import org.icpclive.cds.api.Verdict
 import org.icpclive.cds.api.toRunId
+import org.icpclive.cds.api.toTeamId
+import org.icpclive.cds.scoreboard.ContestStateWithScoreboard
+import org.icpclive.cds.scoreboard.calculateScoreboard
 import org.icpclive.cds.scoreboard.getScoreboardCalculator
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -30,29 +33,58 @@ import org.icpclive.cds.ContestUpdate as LiveUpdate
 // when emit returns, all derived events (including corrections to other runs)
 // have reached the collector. A duplicate input may produce no event at all.
 suspend fun withContestState(block: suspend (apply: suspend (ContestUpdate) -> ScoringState) -> Unit) {
-    var latest: ScoringState? = null
+    var latest: ContestStateWithScoreboard? = null
+    val changed = mutableSetOf<String>()
     flow<LiveUpdate> {
         block { update ->
+            changed.clear()
             emit(
                 when (update) {
                     is ContestMetadata -> update.toLive()
                     is Run -> update.toLive()
                 },
             )
-            checkNotNull(latest) { "Missing contest metadata" }
+            ScoringState(checkNotNull(latest) { "Missing contest metadata" }, changed.toSet())
         }
     }.addComputedData {
         // The API already withheld frozen judgements and may now be replaying a thaw.
         submissionResultsAfterFreeze = true
-    }.contestState().collect { event ->
-        event.infoAfterEvent?.let { latest = ScoringState(it, event.runsAfterEvent.values) }
+    }.calculateScoreboard(OptimismLevel.NORMAL).collect { event ->
+        (event.state.lastEvent as? RunUpdate)?.let { changed.add(it.newInfo.id.value) }
+        latest = event
     }
 }
 
 // ContestState uses persistent collections. A calculation may retain these values
 // while the replay coroutine applies later events.
-class ScoringState internal constructor(private val info: ContestInfo, private val runs: Collection<RunInfo>) {
+class ScoringState internal constructor(private val current: ContestStateWithScoreboard, val changedRunIds: Set<String>) {
+    private val info = checkNotNull(current.state.infoAfterEvent)
+    private val runs = current.state.runsAfterEvent.values
     val submissionCount get() = runs.size
+
+    fun submission(id: String): Run? = current.state.runsAfterEvent[id.toRunId()]?.let { RunUpdate(it).toModel() }
+
+    fun standing(run: Run): ProblemStanding? {
+        val team = run.teamId.toTeamId()
+        val position = current.rankingAfter.order.indexOf(team)
+        if (position < 0) return null
+        val row = current.scoreboardRowAfter(team)
+        val index = info.scoreboardProblems.indexOfFirst { it.id.value == run.problemId }
+        val result = row.problemResults.getOrNull(index) as? ICPCProblemResult ?: return null
+        return ProblemStanding(current.rankingAfter.ranks[position], row.totalScore, result.isSolved, result.pendingAttempts)
+    }
+
+    // As in the original predictor, only this team's pending submissions
+    // receive the optimistic treatment. Retain normal rows for its rivals.
+    fun optimisticRank(teamId: String): Int {
+        val team = teamId.toTeamId()
+        val calculator = getScoreboardCalculator(info, OptimismLevel.OPTIMISTIC)
+        val attempts = runs.filter { it.teamId == team }.sortedWith(compareBy(RunInfo::time, { it.id.value }))
+        val projected = calculator.getScoreboardRow(attempts)
+        val rows = current.rankingAfter.order.associateWith { if (it == team) projected else current.scoreboardRowAfter(it) }
+        val ranking = calculator.getRanking(rows, current.rankingAfter.order)
+        return ranking.ranks[ranking.order.indexOf(team)]
+    }
 
     fun contestTimeMs(now: Instant): Long = when (val phase = info.status) {
         is ContestStatus.BEFORE -> 0L
@@ -66,6 +98,8 @@ class ScoringState internal constructor(private val info: ContestInfo, private v
         return Scoreboard(generationId, throughSequence, revision, now, time, Scoring.valueOf(info.resultType.name), rows)
     }
 }
+
+data class ProblemStanding(val rank: Int, val score: Double, val solved: Boolean, val pendingAttempts: Int)
 
 private class RankingCalculation(private val info: ContestInfo, runs: Collection<RunInfo>, private val time: Long) {
     private val calculator = getScoreboardCalculator(info, OptimismLevel.NORMAL)

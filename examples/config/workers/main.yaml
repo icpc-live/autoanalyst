@@ -1,3 +1,11 @@
 scoreboard: true
 scoreboardMinInterval: 2s
-rules: []
+rules:
+  - type: ProblemFirstSolved
+    version: v1
+  - type: RankingChange
+    version: v1
+    settings: {breakingPrioRanks: 5, normalPrioRanks: 10}
+  - type: RankPredictor
+    version: v1
+    settings: {rankThreshold: 10, freezeRankThreshold: 25}

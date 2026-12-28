@@ -26,11 +26,25 @@ class ConfigurationTest {
         assertEquals(500, loadConfiguration(directory, "extra", null).scoreboardMinIntervalMs)
         file.writeText("scoreboard: true\nscoreboardMinInterval: -1s")
         assertFailsWith<ConfigError> { loadConfiguration(directory, "extra", null) }
-        val first = read("{type: sample, version: v1, settings: {x: abc, y: def}}")
-        assertEquals(first, read("{type: sample, version: v1, settings: {y: def, x: abc}}"))
-        assertNotEquals(first, read("{type: sample, version: v1, settings: {x: abc}}"))
-        assertFailsWith<ConfigError> { read("{type: sample, version: v1}, {type: sample, version: v2}") }
-        assertFailsWith<ConfigError> { read("{type: sample, version: v1, typo: x}") }
+        val first = read("{type: RankPredictor, version: v1}")
+        assertEquals(first, read("{type: RankPredictor, version: v1, settings: {freezeRankThreshold: 10, rankThreshold: 10}}"))
+        assertNotEquals(first, read("{type: RankPredictor, version: v1, settings: {rankThreshold: 2}}"))
+        assertEquals(
+            read("{type: RankPredictor, version: v1, settings: {rankThreshold: 2}}"),
+            read("{type: RankPredictor, version: v1, settings: {rankThreshold: 2, freezeRankThreshold: 2}}"),
+        )
+        for (invalid in listOf(
+            "{type: unknown, version: v1}",
+            "{type: RankingChange, version: v2}",
+            "{type: RankingChange, version: v1, settings: {breakingPrioRanks: 12}}",
+            "{type: RankPredictor, version: v1, settings: {rankThreshold: -1}}",
+            "{type: RankPredictor, version: v1, settings: {rankThreshold: bad}}",
+            "{type: ProblemFirstSolved, version: v1, settings: {typo: 1}}",
+            "{type: ProblemFirstSolved, version: v1, typo: x}",
+            "{type: RankingChange, version: v1}, {type: RankingChange, version: v1}",
+        )) {
+            assertFailsWith<ConfigError> { read(invalid) }
+        }
         assertFailsWith<ConfigError> { loadConfiguration(directory, "../api", null) }
     }
 }

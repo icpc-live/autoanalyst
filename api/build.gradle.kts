@@ -63,6 +63,7 @@ tasks.processTestResources {
     from(rootProject.file("tests/e2e/pcms.xml"))
     from(rootProject.file("examples/config/cds/advanced.json"))
     from(rootProject.file("examples/config/cds/settings.json"))
+    from(rootProject.file("examples/config/workers/main.yaml"))
 }
 
 tasks.test {

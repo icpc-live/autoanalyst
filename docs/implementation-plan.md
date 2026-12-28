@@ -53,10 +53,12 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 
 ## M3 — Deliver automatic and human commentary
 
-- [ ] **M3.1** Implement rule factories, subjects, logical keys, provenance, dependencies and explicit outcomes. Start with `ProblemFirstSolved`, `RankingChange` and `RankPredictor` to cover firsts, transitions and historical predictions.
+- [x] **M3.1** Implement rule factories, subjects, logical keys, provenance, dependencies and explicit outcomes. Start with `ProblemFirstSolved`, `RankingChange` and `RankPredictor` to cover firsts, transitions and historical predictions.
 - [ ] **M3.2** Add human notes and revisions, team and problem reference conversion, permanent commentary IDs and `enteredFeedAt`. Implement same-ID corrections and retractions. Reconcile staged results before first activation.
 - [ ] **M3.3** Commit visible changes and corresponding durable feed records together. Verify concurrent transactions cannot expose a cursor that skips an earlier uncommitted write. Implement the internal analysis feed, replay boundary, invalidations and reconnect.
 - [ ] **M3.4** Implement all three literal [external CLICS routes](autoanalyst-api-design.md#external-feed-and-corrections). Test a real live-v3 consumer, duplicate delivery, unknown tokens, token continuity and corrections. Document both internal streams with wire examples.
+
+**M3.1 verification.** All 67 tests passed in the clean offline JDK 21 build using published dependencies. The local composite build also passed at live-v3 `4db3b0c158`. Two packaged workers split the rules and committed through sequence 5. PostgreSQL retained one [first solve for submission 102](../api/src/test/resources/contracts/v1/first-solve.json), two ranking messages and an empty outcome for the wrong answer, with unchanged provenance after worker replacement. Tests covered delayed solves, rejudgement and restoration, hidden teams, first pending observations, freeze thresholds, replay from a compatible checkpoint and retries after lost acknowledgements. Commentary candidates remain private.
 
 **Verify** by following the external feed through a replay and an analyst note. Check collection and item reads, submission references and converted problem IDs. Repeating the write emits no extra event. No control frames or raw contest events appear externally.
 

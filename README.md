@@ -2,7 +2,7 @@
 
 AutoAnalyst helps programming contest analysts follow submissions, standings and team activity, write commentary and share updates with a broadcast.
 
-**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. Commentary comes in M3. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
+**The rewrite is underway on `autoanalyst-v3`.** The API can ingest CLICS from a file or HTTP, poll native full-reload sources, stage a generation in PostgreSQL and stream it to independent Katalyzer processes. The API tracks durable worker progress and activates contest reads when the required work and scoreboard are complete. Katalyzer now submits automatic commentary candidates. They stay private while commentary reconciliation and delivery are under development. For the existing application, see [master](https://github.com/icpc-live/autoanalyst/tree/master).
 
 ## How the components fit together
 
@@ -158,7 +158,21 @@ curl http://127.0.0.1:8100/api/v1/contests/practice/generations/1/scoreboard
 
 The endpoint returns HTTP 404 until the first complete snapshot arrives. South (team `2`) leads with `penaltyMs: 420000`. North (team `1`) has `1920000` after one wrong attempt. The worker sends complete gzip-compressed snapshots. It refreshes on new data and on each contest minute, coalescing bursts with `scoreboardMinInterval` (default `2s` of wall time).
 
-To try a second worker, create `workers/extra.yaml` with `scoreboard: false` and run the same command with `--worker extra`. Each worker replays the whole generation. A worker can also declare rule ownership, for example `rules: [{type: sample, version: v1}]`. These declarations reserve rule IDs. Until M3 implements rule execution, a worker with declared rules leaves its work incomplete. Use the example `main` with an empty rule list to exercise automatic scoreboard checkpoints.
+### Configure automatic commentary
+
+The [example worker](examples/config/workers/main.yaml) runs three ICPC rules alongside the scoreboard. Each rule has an explicit `type`, `version: v1` and optional `settings`. The worker validates the configuration offline. Unknown rules, versions and settings fail validation.
+
+| Rule | When it runs | Settings |
+|---|---|---|
+| `ProblemFirstSolved` | A submission gains or loses first-solve status | None |
+| `RankingChange` | A verdict changes whether the team has solved the problem | `breakingPrioRanks` defaults to 5 and `normalPrioRanks` to 10 |
+| `RankPredictor` | A new submission arrives pending | `rankThreshold` defaults to 10. `freezeRankThreshold` defaults to the same value and is 25 in the example |
+
+Rank thresholds are inclusive and nonnegative. The breaking threshold must be at most the normal threshold. At or after the freeze, the predictor can report a submission without projecting its outcome. A feed that only delivers final verdicts yields no predictions.
+
+With the reference file, expect one [first-solve candidate](api/src/test/resources/contracts/v1/first-solve.json) for South on Bridges, two ranking messages and an empty ranking result for the wrong answer. These outcomes are private. A worker confirms their receipt before advancing its checkpoint.
+
+For scoreboard-only operation set `rules: []`. To split work, move a rule from `workers/main.yaml` to `workers/extra.yaml` with `scoreboard: false`. Start both with their respective `--worker` IDs. Each process replays the entire generation. Only one current session can own each rule.
 
 ### Check first activation
 

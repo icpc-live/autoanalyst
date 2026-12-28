@@ -20,3 +20,7 @@ tasks.named<JavaExec>("run") {
     workingDir(rootDir)
     systemProperty("logback.configurationFile", "logback-local.xml")
 }
+
+tasks.processTestResources {
+    from(rootProject.file("live-v3-adapter/src/test/resources")) { include("*.v1.json") }
+}
