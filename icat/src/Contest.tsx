@@ -1,3 +1,4 @@
+import { Results } from "./Results";
 import { Data, useLive, useData } from "./live";
 import { ActionIcon, Alert, useMantineColorScheme } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -90,8 +91,13 @@ export function Contest() {
           <strong>
             <RadioTower size={20} /> iCAT
           </strong>
-          <span>{id}</span>
+          <span>{live.view.contest?.name ?? id}</span>
           <nav>
+            {["scoreboard", "teams", "problems", "submissions"].map((p) => (
+              <NavLink key={p} to={root + p}>
+                {p[0]!.toUpperCase() + p.slice(1)}
+              </NavLink>
+            ))}
             <NavLink to={root + "status"}>Status</NavLink>
           </nav>
           <span role="status">{live.connection}</span>
@@ -128,6 +134,15 @@ export function Contest() {
         )}
         <main>
           <Routes>
+            {(["scoreboard", "teams", "problems", "submissions"] as const).map(
+              (p) => (
+                <Route
+                  key={p}
+                  path={p + "/:id?"}
+                  element={<Results page={p} />}
+                />
+              ),
+            )}
             <Route
               path="*"
               element={

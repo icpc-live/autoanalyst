@@ -107,6 +107,8 @@ Keep M5.1 through M5.5 as the acceptance checklist. Split M5.3 into three review
 
 **M5.2 verification.** `:icat:check` passed the fragment, gap, reconnect, notification, reload and cutover cases. A held scoreboard response resolves after its replacement without overwriting it.
 
+**M5.3a verification.** `:icat:check` verified official standings and retained ranks under filtering against the shared scoreboard fixture. Browser navigation follows in M5.5.
+
 ## M6 — Collect and attribute real edits
 
 - [ ] **M6.1** Implement Kotlin capture for local directories and CDS backups with native Git, team isolation, capture manifests and simulation from recorded history. Test failed fetches, paths, timestamps and autosaves without content changes.
