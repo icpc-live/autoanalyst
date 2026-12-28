@@ -32,7 +32,7 @@ Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository
 
 The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged process tests. Both run during `check` and `build`, along with `./gradlew e2eTest`. The browser task installs Playwright’s Chromium headless shell on first use. It starts the packaged API and Katalyzer, serves the production iCAT bundle and checks the [reference contest](#reference-contest). Browser failures retain traces under `icat/build/playwright/`. Run `./gradlew lint` to check Kotlin compilation and style plus ESLint, TypeScript and Prettier or `./gradlew format` to apply ktlint and Prettier fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
 
-Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. Tests need no Docker, local database installation or contest credentials.
+Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. The source retry test uses `curl` with `--fail-with-body`. Tests need no Docker, local database installation or contest credentials.
 
 Register each module in [settings.gradle.kts](settings.gradle.kts). Applying `alias(libs.plugins.kotlin.jvm)` in a module's `plugins` block selects the shared Java 21 toolchain and Kotlin test setup on JUnit Platform. Pin library and plugin versions in the [version catalog](gradle/libs.versions.toml).
 
@@ -42,7 +42,7 @@ The build resolves live-v3 [`4db3b0c158`](https://github.com/icpc/live-v3/commit
 
 Copy the [example configuration](examples/config) into a separate contest configuration directory. Set `database` in [api.yaml](examples/config/api.yaml) to a dedicated PostgreSQL database and a role that can create tables in its empty `public` schema. Mount the role's password in a nonempty text file outside Git and set `passwordFile` to its path. Relative paths resolve against the YAML file. The API reads the password once, stripping trailing line endings.
 
-From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M4.
+From the root, substitute your directory for `/path/to/contest`, copy the reference feed next to the example CDS settings and run the packaged server. Use a fresh rehearsal database because the canonical schema changed in M7.1d.
 
 ```sh
 cp tests/e2e/contest.ndjson /path/to/contest/cds/contest.ndjson
@@ -168,6 +168,51 @@ api/build/install/api/bin/api serve --config /path/to/contest --rebuild-contest
 Watch `/status` for `activeGenerationId`, `stagedGeneration` and source synchronization. After source validation, analysts can use the previous active views and write notes while workers process the staged generation. Readiness stays at HTTP 503 until cutover. The new scoreboard owner and required workers must cover the staged boundary. On success the old generation becomes `retired`. Worker input and writes for superseded generations return HTTP 410. Notes and feed cursors survive.
 
 If `historyRestricted` is true, earlier history contains a verdict covered by the current freeze. The API withholds the old views, commentary and both public-facing streams. Safe contest and scoreboard reads resume at cutover. The affected history stays unavailable until thaw or a corrected visibility policy. Never reset the contest database.
+
+## Collect submission sources
+
+Collection is optional and defaults to off. Before enabling it, restrict the internal `/api/v1/contests/{contestId}/submissions/{id}/files` routes and all their subpaths to trusted workers and operators at the deployment boundary. The API has no per-user access checks. Keep these routes out of browser-facing proxies. The external commentary listener never serves archives.
+
+In [api.yaml](examples/config/api.yaml) set the following alongside `ingestion`.
+
+```yaml
+sources:
+  enabled: true
+  concurrency: 4
+  retries: 3
+  allowedOrigins: []
+```
+
+The API queues ZIP references advertised in live-v3 `RunInfo.sourceFiles`, including pending submissions. It takes up to four downloads at once by default. The concurrency setting accepts 1–64 and the retry count accepts 0–100. HTTP downloads use the CLICS feed's origin and credentials. For a separate archive host or another plugin, list any additional trusted origins in `allowedOrigins`, for example `["https://archives.example.org"]`. Those hosts receive no feed credentials. Redirects are refused. Local CLICS replay accepts local archives under the feed directory.
+
+Each ZIP is limited to 16 MiB compressed, 64 MiB expanded and 1,024 entries. PostgreSQL stores the original bytes once per contest and archive SHA-256, plus ordered file names, sizes and content hashes. Successfully stored sources are **immutable for the contest**. Restart, forced rebuild and a changed URL all reuse the stored bytes. A replacement upstream under the same submission ID will go undetected.
+
+### Inspect and retry a download
+
+Substitute your contest and URL-encoded submission IDs. The bundled reference contest has no archives. The following example uses submission `101` from a source-enabled contest.
+
+```sh
+base=http://127.0.0.1:8100/api/v1/contests/practice
+curl --fail-with-body "$base/submissions/101/files"
+```
+
+The response returns immediately with a status. A worker may append `?generationId=2` to either GET to select its current generation before activation. An obsolete worker generation returns HTTP 410. Without this parameter, reads use the active generation.
+
+| Status | Action |
+|---|---|
+| `AVAILABLE` | Read the ordered archive manifests. Use `GET /submissions/101/files/0` for the original first ZIP. Indices start at zero. |
+| `DOWNLOADING` | Defer analysis and check again later. Queued and in-progress work share this status. |
+| `FAILED` | Find `source_failed` in the API logs by contest and submission ID. Inspect the HTTP status or error class and correct the cause before retrying. |
+| `UNAVAILABLE` | Check that collection is enabled and the adapter advertises a source ZIP. Without a reference there is nothing to request. |
+
+After fixing the issue, run the following on the internal network.
+
+```sh
+curl --fail-with-body -X POST "$base/submissions/101/files/retry"
+curl --fail-with-body "$base/submissions/101/files"
+```
+
+The POST starts a fresh bounded cycle for an exhausted download with a known reference. It resumes at the first missing archive. Repeating it while work is pending or complete leaves that work alone. The default is one attempt and three retries per archive. Failures survive restarts. The API rediscovers links from live-v3 and keeps them out of PostgreSQL. Check for `source_available` or `source_failed` before assuming recovery.
 
 ## Run Katalyzer
 

@@ -91,7 +91,12 @@ internal suspend fun Ingestion.followClics(store: GenerationStore, config: Synch
         clics.toFlow().drop(1).collect {
             when (it) {
                 is InfoUpdate -> signals.send(Signal.Update(plan.metadata(it.newInfo)))
-                is RunUpdate -> signals.send(Signal.Update(Observation(it.toModel())))
+
+                is RunUpdate -> {
+                    sources?.discover(it.newInfo)
+                    signals.send(Signal.Update(Observation(it.toModel())))
+                }
+
                 is CommentaryMessagesUpdate -> Unit
             }
         }

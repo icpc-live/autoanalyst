@@ -193,6 +193,9 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals(unknown, get("contests/missing/status?contestId=practice", 404))
 
         val spec = get("openapi.json")
+        val files = "/api/v1/contests/{contestId}/submissions/{id}/files"
+        assertEquals("retrySubmissionFiles", spec.at("paths", "$files/retry", "post", "operationId").jsonPrimitive.content)
+        assertTrue("application/zip" in spec.at("paths", "$files/{index}", "get", "responses", "200", "content").jsonObject)
         val analysis = spec.at("paths", "/api/v1/contests/{contestId}/analysis-feed", "get")
         assertEquals("followAnalysis", analysis.at("operationId").jsonPrimitive.content)
         val lines = analysis.at("responses", "200", "content", "application/x-ndjson", "schema")
@@ -200,7 +203,7 @@ internal fun verifyContract(baseUrl: String) {
         val frames = spec.at("components", "schemas", "AnalysisFrame")
         assertTrue("sync-complete" in frames.toString(), frames.toString())
         assertTrue("generation-activated" in frames.toString(), frames.toString())
-        for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "scoreboard", "commentary", "commentary/{id}", "commentary/{id}/history")) {
+        for (path in listOf("state", "teams", "problems", "submissions", "submissions/{id}/history", "submissions/{id}/files", "scoreboard", "commentary", "commentary/{id}", "commentary/{id}/history")) {
             val responses = spec.at("paths", "/api/v1/contests/{contestId}/$path", "get", "responses")
             for (code in listOf("200", "404", "503")) {
                 assertTrue(responses.at(code, "content", "application/json", "schema").jsonObject.isNotEmpty())

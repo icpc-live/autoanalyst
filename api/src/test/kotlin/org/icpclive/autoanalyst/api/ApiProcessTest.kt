@@ -24,6 +24,8 @@ import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
 import org.icpclive.autoanalyst.model.v1.SequenceRange
+import org.icpclive.autoanalyst.model.v1.SourceStatus
+import org.icpclive.autoanalyst.model.v1.SubmissionFiles
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
@@ -40,6 +42,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -1052,6 +1055,92 @@ class ApiProcessTest {
         directory.resolve("settings.json").writeText(
             """{"type":"clics","feeds":[{"source":"${fixture.url}","contestId":"practice"}]}""",
         )
+    }
+
+    @Test
+    fun sourceArchivesDoNotBlockActivationAndSurviveRebuildAndManualRetry() {
+        val (internal, external) = ports()
+        val db = TestDatabase()
+        configure(internal, external, db)
+        ClicsFixture().use { upstream ->
+            val sources = SourceFixture(upstream)
+            httpInput(upstream, "consistencyCheckInterval: 60s")
+            api.appendText("\nrequiredWorkers: [main]\nsources: {enabled: true, concurrency: 1, retries: 1}")
+            val base = "http://127.0.0.1:$internal"
+            val path = "/api/v1/contests/practice/submissions/101/files"
+            AutoAnalystClient(base).use { client ->
+                suspend fun files(id: String = "101") = client.submissionFiles("practice", id)
+                sources.replay()
+                runApi("serve") { process ->
+                    awaitStartup(process)
+                    runBlocking {
+                        awaitCondition { client.contestStatus("practice").stagedGeneration != null }
+                        val staged = client.generations("practice").single()
+                        assertEquals(SourceStatus.DOWNLOADING, client.submissionFiles("practice", "101", staged.id).status)
+                        assertEquals(503, status(internal, path))
+                        awaitCondition { sources.first.get() == 1 }
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        assertEquals(SourceStatus.DOWNLOADING, files().status)
+                        assertEquals(SourceStatus.UNAVAILABLE, files("103").status)
+                        assertEquals(404, assertFailsWith<ApiException> { files("absent") }.status)
+                        assertEquals(404, status(external, path))
+                        assertEquals(404, status(external, "/api/contests/contest/submissions/101/files/0"))
+                        assertFalse("SENSITIVE_VALUE" in client.eventFeed("practice", staged.id).toList().toString())
+                        sources.releaseFirst.countDown()
+                        awaitCondition { files().status == SourceStatus.FAILED }
+                        assertEquals(2, sources.failed.get())
+                        assertEquals(1, sources.peak.get())
+                        assertEquals(SourceStatus.AVAILABLE, files("102").status)
+                        assertEquals(404, assertFailsWith<ApiException> { client.submissionArchive("practice", "101", 0) }.status)
+                        assertContains(logs, "source_failed")
+                    }
+                    process.destroy()
+                    assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                }
+
+                // The old socket handler must not consume the next replay's first event.
+                assertTrue(upstream.firstFeedClosed.await(5, TimeUnit.SECONDS))
+                sources.replay(fixed = true)
+                runApi("serve", "--rebuild-contest") { process ->
+                    awaitStartup(process)
+                    runBlocking {
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        assertEquals(SourceStatus.FAILED, files().status)
+                        assertEquals(0, sources.retry.get())
+                        val command = ProcessBuilder("curl", "-q", "--noproxy", "*", "--fail-with-body", "-X", "POST", "$base$path/retry").start()
+                        assertTrue(command.waitFor(5, TimeUnit.SECONDS))
+                        assertEquals(0, command.exitValue())
+                        val body = command.inputStream.bufferedReader().readText()
+                        assertEquals(fixture("submission-files"), Json.parseToJsonElement(body))
+                        val response = Json.decodeFromString<SubmissionFiles>(body)
+                        assertEquals(SourceStatus.DOWNLOADING, response.status)
+                        awaitCondition { sources.retry.get() == 1 }
+                        assertEquals(response, client.retrySubmissionFiles("practice", "101"))
+                        sources.releaseRetry.countDown()
+                        awaitCondition { files().status == SourceStatus.AVAILABLE }
+                        val manifest = files()
+                        assertEquals(listOf(inspectArchive(sources.bytes), inspectArchive(sources.bytes)), manifest.archives)
+                        assertEquals(manifest, client.retrySubmissionFiles("practice", "101"))
+                        assertContentEquals(sources.bytes, client.submissionArchive("practice", "101", 1))
+                        assertEquals(2, sources.first.get())
+                        assertEquals(1, sources.retry.get())
+                        assertEquals(404, assertFailsWith<ApiException> { client.submissionArchive("practice", "101", 2) }.status)
+                        assertEquals(400, assertFailsWith<ApiException> { client.submissionArchive("practice", "101", -1) }.status)
+                        assertEquals(410, assertFailsWith<ApiException> { client.submissionFiles("practice", "101", 1) }.status)
+                    }
+                    process.destroy()
+                    assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                }
+                db.source.connection.use { connection ->
+                    connection.createStatement().use { statement ->
+                        statement.executeQuery("SELECT count(*) FROM source_artifact").use {
+                            assertTrue(it.next())
+                            assertEquals(1, it.getInt(1))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun httpInput(fixture: ClicsFixture, timers: String) {

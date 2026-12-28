@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal fun serve(config: Configuration, database: Database, store: GenerationStore, follow: (suspend () -> Unit)? = null) {
+    val sourceStore = SourceStore(database, config.common.contestId)
     val ready = AtomicBoolean(false)
     val activated = AtomicBoolean(config.ingestion == null && config.api.requiredWorkers.isEmpty())
     val stopped = CompletableDeferred<Unit>()
@@ -62,7 +63,7 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
     start("internal", config.api.internal) {
         install(ContentNegotiation) { json(Json) }
         routing {
-            contestApi(config.common.contestId, database, store, config.api.requiredWorkers)
+            contestApi(config.common.contestId, database, store, config.api.requiredWorkers, sourceStore, config.ingestion?.sources)
             config.api.icatDirectory?.toFile()?.let { directory ->
                 staticFiles("/icat/assets", directory.resolve("assets"))
                 val root = "/icat/contests/{contestId}"
@@ -96,6 +97,11 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
 
     // Each embedded server owns a JVM shutdown hook and drains its own connections.
     runBlocking {
+        val downloads = config.ingestion?.let { ingestion ->
+            ingestion.sources?.let { queue ->
+                launch(Dispatchers.IO) { SourceCollector(config.common.contestId, sourceStore, config.api.sources, queue).run(ingestion.settings) }
+            }
+        }
         val task = follow?.let { launch(Dispatchers.IO) { it() } }
         val activation = launch {
             if (config.ingestion != null) {
@@ -107,5 +113,6 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
         stopped.await()
         activation.cancel()
         task?.cancel()
+        downloads?.cancel()
     }
 }

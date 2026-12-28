@@ -65,7 +65,7 @@ fun main(args: Array<String>) {
 
                 is SourceMode.Full -> {
                     store.progress.report("initial_data")
-                    serve(config, database, store) { FullReload(store, source.plan).follow(mode.source, sync) }
+                    serve(config, database, store) { FullReload(store, source.plan, source.sources).follow(mode.source, sync) }
                 }
             }
         }

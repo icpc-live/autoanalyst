@@ -46,6 +46,18 @@ class ConfigurationTest {
     }
 
     @Test
+    fun sourceCollectionIsOptInAndBounded() {
+        val sources = loadConfiguration(directory).api.sources
+        assertFalse(sources.enabled)
+        assertEquals(4, sources.concurrency)
+        assertEquals(3, sources.retries)
+        for (bad in listOf("enabled: true", "concurrency: 0", "retries: -1", "allowedOrigins: ['https://example.invalid/path']", "allowedOrigins: ['file:///tmp']")) {
+            api.writeText("$database\nsources: {$bad}")
+            rejected("api.yaml", "sources")
+        }
+    }
+
+    @Test
     fun configurationDoesNotExpandEnvironmentVariables() {
         common.writeText("contestId: '${'$'}{HOME}'\napiUrl: http://localhost\ntimeZone: UTC")
         rejected("common.yaml", "contestId does not support substitutions")

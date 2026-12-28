@@ -23,12 +23,13 @@ import org.icpclive.autoanalyst.model.ContestStatus
 internal val unknownContest = ApiError("contest_not_found", "Contest not found")
 
 @OptIn(ExperimentalKtorApi::class)
-internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore, requiredWorkers: List<String>) {
+internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore, requiredWorkers: List<String>, sources: SourceStore, queue: SourceQueue?) {
     val endpoints = route("/api/v1/contests/{contestId}") {
         generationRoutes(contestId, store)
         analysisRoute(contestId, store.progress, AnalysisFeed(database, contestId))
         activityRoutes(contestId, store.progress, ActiveContest(database, contestId))
         activeRoutes(contestId, store.progress, ActiveContest(database, contestId))
+        sourceRoutes(contestId, database, store.progress, sources, queue)
         commentaryRoutes(contestId, store.progress, CommentaryStore(database, contestId))
         scoreboardRoutes(contestId, store, ScoreboardStore(database, contestId))
         workerRoutes(contestId, WorkerStore(database, contestId, requiredWorkers), store, AnalysisStore(database, contestId))

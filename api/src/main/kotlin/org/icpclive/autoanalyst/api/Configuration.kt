@@ -28,7 +28,15 @@ internal data class SynchronizationConfig(
     val workerHeartbeatTimeout: Duration = Duration.ofSeconds(10),
 )
 
+internal data class SourceConfig(
+    val enabled: Boolean = false,
+    val concurrency: Int = 4,
+    val retries: Int = 3,
+    val allowedOrigins: List<String> = emptyList(),
+)
+
 internal data class ApiConfig(
+    val sources: SourceConfig = SourceConfig(),
     val internal: Listener = Listener(8100),
     val external: Listener = Listener(8099),
     val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
@@ -57,6 +65,11 @@ internal fun loadConfiguration(directory: Path): Configuration {
     val api = readYaml<ApiConfig>(apiFile)
     if (api.requiredWorkers.distinct().size != api.requiredWorkers.size || api.requiredWorkers.any { !validWorkerId(it) }) {
         throw ConfigError("$apiFile: requiredWorkers must contain distinct valid worker IDs")
+    }
+    with(api.sources) {
+        if (enabled && api.ingestion == null) throw ConfigError("$apiFile: sources require ingestion")
+        if (concurrency !in 1..64 || retries !in 0..100) throw ConfigError("$apiFile: sources.concurrency must be 1..64 and retries 0..100")
+        if (allowedOrigins.any { !validSourceOrigin(it) }) throw ConfigError("$apiFile: sources.allowedOrigins must contain HTTP(S) origins")
     }
     with(api.synchronization) {
         for ((name, duration) in mapOf(
@@ -108,5 +121,5 @@ internal fun loadConfiguration(directory: Path): Configuration {
         }
         directory
     }
-    return Configuration(common, api.copy(database = database, icatDirectory = icat), password, api.ingestion?.load(apiFile))
+    return Configuration(common, api.copy(database = database, icatDirectory = icat), password, api.ingestion?.load(apiFile, api.sources.enabled))
 }

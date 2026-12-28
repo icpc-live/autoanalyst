@@ -53,6 +53,7 @@ import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
 import org.icpclive.autoanalyst.model.v1.ScoreboardReceipt
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
+import org.icpclive.autoanalyst.model.v1.SubmissionFiles
 import org.icpclive.autoanalyst.model.v1.SubmissionRevision
 import org.icpclive.autoanalyst.model.v1.Team
 import org.icpclive.autoanalyst.model.v1.Timeline
@@ -109,6 +110,20 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     }
 
     suspend fun contestStatus(contestId: String): ContestStatus = http.get { contestPath(contestId, "status") }.checked().body()
+
+    suspend fun submissionFiles(contestId: String, id: String, generationId: Long? = null): SubmissionFiles = http.get {
+        contestPath(contestId, "submissions", id, "files")
+        parameter("generationId", generationId)
+    }.checked().body()
+
+    suspend fun submissionArchive(contestId: String, id: String, index: Int, generationId: Long? = null): ByteArray = http.get {
+        contestPath(contestId, "submissions", id, "files", index.toString())
+        parameter("generationId", generationId)
+    }.checked().body()
+
+    suspend fun retrySubmissionFiles(contestId: String, id: String): SubmissionFiles = http.post {
+        contestPath(contestId, "submissions", id, "files", "retry")
+    }.checked().body()
 
     suspend fun contestState(contestId: String): ContestState = http.get { contestPath(contestId, "state") }.checked().body()
 

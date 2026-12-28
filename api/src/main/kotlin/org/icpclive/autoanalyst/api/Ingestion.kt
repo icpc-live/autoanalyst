@@ -15,7 +15,7 @@ internal data class IngestionConfig(
     val tuningFiles: List<Path> = emptyList(),
 )
 
-internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>) {
+internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>, val sources: SourceQueue? = null) {
     val mode = settings.mode()
     val plan = try {
         Tuning(tuning)
@@ -24,7 +24,7 @@ internal class Ingestion(val settings: CDSSettings, val tuning: List<TuningRule>
     }
 }
 
-internal fun IngestionConfig.load(apiFile: Path): Ingestion {
+internal fun IngestionConfig.load(apiFile: Path, collectSources: Boolean = false): Ingestion {
     fun <T> read(field: String, file: Path, decode: (Path) -> T): T {
         val path = apiFile.resolveSibling(file).normalize()
         try {
@@ -54,5 +54,5 @@ internal fun IngestionConfig.load(apiFile: Path): Ingestion {
     val tuning = tuningFiles.flatMapIndexed { index, file ->
         read("tuningFiles[$index]", file) { Files.newInputStream(it).use(TuningRule::listFromInputStream) }
     }
-    return Ingestion(settings, tuning)
+    return Ingestion(settings, tuning, if (collectSources) SourceQueue() else null)
 }

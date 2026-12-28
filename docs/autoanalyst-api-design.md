@@ -68,7 +68,7 @@ One Ktor service has two listeners backed by the same domain services. The propo
 |---|---|
 | `/status` | Operational diagnostics for the configured contest, initially database availability |
 | `/state`, `/teams`, `/problems`, `/submissions`, `/submissions/{id}/history` | Read effective contest data, current submission results and observed transitions |
-| `/submissions/{id}/files` | Retrieve available source archives or file representations for analysis |
+| `/submissions/{id}/files`, `/submissions/{id}/files/{index}`, `/submissions/{id}/files/retry` | Read availability and ZIP manifests, retrieve an original archive or manually retry exhausted downloads |
 | `/generations`, `/generations/{g}`, `/workers` | Discover active and staged generations, source synchronization, ownership, checkpoints and lag |
 | `/generations/{g}/analysis`, `/generations/{g}/scoreboard`, `/generations/{g}/workers/{workerId}/checkpoint` | Write independently retryable results and progress within one generation |
 | `/scoreboard`, `/commentary`, `/commentary/{id}/history` | Read visible results and revisions, submit or correct analyst notes |
@@ -646,6 +646,28 @@ Before bringing general changes back to `master`, fold the contest migrations in
 Use a pluggable artifact interface with PostgreSQL `BYTEA` as the sole initial backend. Preserve original submission archives, entry boundaries, names and bytes. Keep artifact references and ordinary metadata separate from reads of binary contents. Deduplicate immutable content by SHA-256. Distinguish an archive digest from file-content digests so compression changes alone need not trigger source reanalysis.
 
 Code Analyzer retains backup history in Git. Keep repository, commit and path references with the relevant observations. Preserve Git repositories independently of PostgreSQL backups. Small structured results can live in PostgreSQL alongside references to large artifacts. Additional storage backends and AI processing are optional.
+
+### Submission source collection and manual retry
+
+M7.1d implements [non-blocking reads and manual retry](../README.md#collect-submission-sources). Collection defaults to disabled. The internal GET returns `UNAVAILABLE`, [`DOWNLOADING`](../api/src/test/resources/contracts/v1/submission-files.json), `FAILED` or `AVAILABLE`. A separate GET by zero-based archive index returns the original ZIP bytes. Both check submission visibility against the active generation or the worker's explicitly selected target generation and its visible prefix. A stale worker target returns HTTP 410.
+
+When collection is enabled, the API discovers archives exclusively through live-v3 `RunInfo.sourceFiles`. Queue downloads as soon as references appear, even for pending submissions. Use a background downloader with configurable concurrency (default four). Collection must never delay ingestion, generation activation or ordinary commentary. Keep source URLs, credentials and bytes out of the scoring feed, iCAT and public commentary.
+
+Assume a submission's sources are immutable within a contest. Reuse successfully stored files by contest and submission ID across restarts, forced rebuilds and recomputation, even if the URL changes. Do not revalidate them upstream. Compare stored content digests for analysis reuse. An upstream replacement under the same submission ID will go undetected.
+
+Use a finite retry budget per archive. The default is one initial attempt and three retries. Persist the failure count and completed archive prefix across restarts and rebuilds. Rediscover links from live-v3 on restart. Keep exhausted downloads failed until an operator requests a retry. A submission without an advertised source has nothing to download. In either case, defer dependent analysis and preserve existing observations.
+
+**Manual retry procedure for M7.1d**
+
+1. Identify the failed contest and submission in the API logs. Resolve the reported cause, such as expired credentials. If the submission has no source reference, wait for the upstream adapter to supply one.
+2. From a host with access to the internal listener, substitute the contest ID and URL-encoded submission ID. This example retries submission `101` in `practice`.
+
+   ```sh
+   base=http://127.0.0.1:8100/api/v1/contests/practice
+   curl --fail-with-body -X POST "$base/submissions/101/files/retry"
+   ```
+
+3. Check the API logs for completion or renewed failure for that submission. The request starts a fresh bounded attempt cycle for exhausted downloads only. Repeating it while work is pending must not create parallel downloads or reset the budget. Successfully stored files remain untouched.
 
 ### Retention and recovery
 

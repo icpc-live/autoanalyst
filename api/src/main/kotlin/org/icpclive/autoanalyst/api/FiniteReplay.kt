@@ -45,7 +45,12 @@ internal suspend fun Ingestion.replay(): List<Observation> = withContext(Dispatc
         clics.toFlow().drop(1).collect { update ->
             when (update) {
                 is InfoUpdate -> observations.add(plan.metadata(update.newInfo))
-                is RunUpdate -> observations.add(Observation(update.toModel()))
+
+                is RunUpdate -> {
+                    sources?.discover(update.newInfo)
+                    observations.add(Observation(update.toModel()))
+                }
+
                 is CommentaryMessagesUpdate -> Unit
             }
         }

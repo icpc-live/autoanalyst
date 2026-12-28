@@ -20,6 +20,14 @@ ingestion:
   settingsFile: cds/settings.json
   tuningFiles: []
 
+# Collect ZIP archives advertised by live-v3, independently of worker rules.
+# Restrict /submissions/{id}/files and its subpaths to trusted operators and workers.
+sources:
+  enabled: false
+  concurrency: 4
+  retries: 3
+  allowedOrigins: []
+
 synchronization:
   initialDataTimeout: 120s
   inactivityTimeout: 10s

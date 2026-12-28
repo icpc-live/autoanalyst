@@ -56,13 +56,14 @@ private class Snapshot(result: ContestParseResult, tuning: Tuning) {
     }
 }
 
-internal class FullReload(private val store: GenerationStore, private val tuning: Tuning) {
+internal class FullReload(private val store: GenerationStore, private val tuning: Tuning, private val sources: SourceQueue? = null) {
     private val input = LiveInput(store)
 
     suspend fun poll(source: FullReloadContestDataSource) {
         // Never let a failed or partial poll change the last good comparison base.
         val snapshot = try {
-            Snapshot(source.loadOnce(), tuning)
+            val result = source.loadOnce()
+            Snapshot(result, tuning).also { if (sources != null) result.runs.forEach(sources::discover) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

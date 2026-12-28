@@ -209,3 +209,22 @@ CREATE TABLE public.file_mapping (
     PRIMARY KEY (contest_id, request_id),
     UNIQUE (contest_id, revision)
 );
+
+-- Immutable original archives. Sources belong to a contest, across generations.
+CREATE TABLE public.source_artifact (
+    contest_id text NOT NULL REFERENCES public.contest,
+    sha256 text NOT NULL CHECK (length(sha256) = 64),
+    content bytea NOT NULL,
+    PRIMARY KEY (contest_id, sha256)
+);
+
+-- Completed archives form an ordered prefix. A retry resumes with the first
+-- missing archive. Credentials and potentially signed URLs stay in memory.
+CREATE TABLE public.submission_source (
+    contest_id text NOT NULL REFERENCES public.contest,
+    submission_id text NOT NULL,
+    status text NOT NULL CHECK (status IN ('DOWNLOADING', 'FAILED', 'AVAILABLE')),
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+    archives jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(archives) = 'array'),
+    PRIMARY KEY (contest_id, submission_id)
+);
