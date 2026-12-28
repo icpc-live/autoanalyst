@@ -185,3 +185,45 @@
   color: light-dark(#854f0b, #fbd489);
   background: #f9b23d2a;
 }
+.entry {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.entry > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.entry > div > a:last-child {
+  margin-left: auto;
+}
+.entry p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+.form {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(180px, 4fr) auto auto auto;
+  gap: 8px;
+  align-items: end;
+  background: var(--wash);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+.form small {
+  grid-column: 1/-1;
+}
+@media (max-width: 820px) {
+  .form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .form > div:nth-child(2) {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+}

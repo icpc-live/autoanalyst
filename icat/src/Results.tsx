@@ -1,3 +1,4 @@
+import { Entries } from "./Commentary";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { base, type Model, request, segment } from "./api";
@@ -273,6 +274,12 @@ export function Results({
           {rows.map((r) => (
             <Submission key={r.id} run={r} />
           ))}
+          {(team || problem) && (
+            <>
+              <h2>Commentary</h2>
+              <Entries filter={team ? { teamId: id } : { problemId: id }} />
+            </>
+          )}
           {run && <History run={run} />}
         </>
       )}

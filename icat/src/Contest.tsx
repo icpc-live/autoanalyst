@@ -1,3 +1,4 @@
+import { Commentary } from "./Commentary";
 import { Results } from "./Results";
 import { Data, useLive, useData } from "./live";
 import { ActionIcon, Alert, useMantineColorScheme } from "@mantine/core";
@@ -93,7 +94,13 @@ export function Contest() {
           </strong>
           <span>{live.view.contest?.name ?? id}</span>
           <nav>
-            {["scoreboard", "teams", "problems", "submissions"].map((p) => (
+            {[
+              "commentary",
+              "scoreboard",
+              "teams",
+              "problems",
+              "submissions",
+            ].map((p) => (
               <NavLink key={p} to={root + p}>
                 {p[0]!.toUpperCase() + p.slice(1)}
               </NavLink>
@@ -134,6 +141,7 @@ export function Contest() {
         )}
         <main>
           <Routes>
+            <Route path="commentary/:id?" element={<Commentary />} />
             {(["scoreboard", "teams", "problems", "submissions"] as const).map(
               (p) => (
                 <Route
