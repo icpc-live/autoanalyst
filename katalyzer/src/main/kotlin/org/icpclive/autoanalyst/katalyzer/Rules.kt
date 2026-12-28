@@ -10,9 +10,15 @@ import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoring
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 
+internal sealed interface Rule
+
+internal interface MetadataRule : Rule {
+    fun evaluate(previous: ContestMetadata?, current: ContestMetadata): List<Evaluation>
+}
+
 // Null means the input has no applicable subject. An evaluation with no
 // candidates is a positive declaration that the subject produced nothing.
-internal fun interface Rule {
+internal interface RunRule : Rule {
     fun evaluate(change: RunChange): Evaluation?
 }
 
@@ -55,9 +61,15 @@ internal class RunChange(
     )
 }
 
+private inline fun <reified T : Rule> List<ConfiguredRule>.ofType() = mapNotNull { (assignment, rule) ->
+    if (rule is T) assignment to rule else null
+}
+
 // One upstream update can cause live-v3 to correct several computed runs.
 // Evaluate the net change per run after all derived updates have settled.
-internal class RuleEngine(private val rules: List<ConfiguredRule>, private val committedThrough: Long = 0) {
+internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThrough: Long = 0) {
+    private val contestRules = rules.ofType<MetadataRule>()
+    private val runRules = rules.ofType<RunRule>()
     private var metadata: ContestMetadata? = null
     private var metadataAt = 0L
     private var last: ScoringState? = null
@@ -65,21 +77,29 @@ internal class RuleEngine(private val rules: List<ConfiguredRule>, private val c
 
     fun apply(frame: WorkerFrame.Update, state: ScoringState): List<AnalysisOutcome> {
         val input = frame.data
+        val results = mutableListOf<AnalysisOutcome>()
         if (input is ContestMetadata) {
+            if (frame.sequence > committedThrough) {
+                val dependencies = listOf(metadataAt, frame.sequence).filter { it > 0 }
+                for ((assignment, rule) in contestRules) {
+                    for (evaluation in rule.evaluate(metadata, input)) {
+                        results.add(AnalysisOutcome(frame.sequence, assignment, evaluation.subject, dependencies, evaluation.candidates))
+                    }
+                }
+            }
             metadata = input
             metadataAt = frame.sequence
         }
         val info = checkNotNull(metadata)
         val before = last
         last = state
-        val results = mutableListOf<AnalysisOutcome>()
         // Rebuild state and input provenance from zero even when a compatible
         // checkpoint already covers the rules for the beginning of this replay.
         if (frame.sequence > committedThrough && info.scoring == Scoring.ICPC) {
             for (id in state.changedRunIds.sorted()) {
                 val run = checkNotNull(state.submission(id))
                 val change = RunChange(before, state, run, id == (input as? Run)?.id, info.freezeTimeMs)
-                for ((assignment, rule) in rules) {
+                for ((assignment, rule) in runRules) {
                     val evaluation = rule.evaluate(change) ?: continue
                     // The previous head identifies the complete standings input.
                     // Retain direct metadata and submission references as well.
@@ -99,7 +119,7 @@ private fun Run.firstSolve(): Boolean {
     return !isHidden && verdict.verdict.accepted && verdict.isFirstToSolveRun
 }
 
-internal object ProblemFirstSolved : Rule {
+internal object ProblemFirstSolved : RunRule {
     override fun evaluate(change: RunChange): Evaluation? = with(change) {
         val wasFirst = previous?.firstSolve() == true
         if (!run.firstSolve()) {
@@ -117,7 +137,7 @@ internal object ProblemFirstSolved : Rule {
     }
 }
 
-internal class RankingChange(val breaking: Int, val normal: Int) : Rule {
+internal class RankingChange(val breaking: Int, val normal: Int) : RunRule {
     override fun evaluate(change: RunChange): Evaluation? = with(change) {
         val result = run.result as? Result.Icpc ?: return null
         if (!trigger || run.isHidden || result.verdict == (previous?.result as? Result.Icpc)?.verdict) return null
@@ -147,7 +167,7 @@ internal class RankingChange(val breaking: Int, val normal: Int) : Rule {
     }
 }
 
-internal class RankPredictor(private val threshold: Int, private val frozenThreshold: Int) : Rule {
+internal class RankPredictor(private val threshold: Int, private val frozenThreshold: Int) : RunRule {
     override fun evaluate(change: RunChange): Evaluation? = with(change) {
         // A judgement is not a new evaluation of the historical prediction.
         if (!trigger || previous != null || run.isHidden || run.result !is Result.Pending) return null

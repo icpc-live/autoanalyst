@@ -7,6 +7,7 @@ import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.CommentaryPriority
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
+import org.icpclive.autoanalyst.model.v1.Phase
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Verdict
@@ -15,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 internal fun fixture(name: String): ContestUpdate = Json.decodeFromString(checkNotNull(RulesTest::class.java.getResource("/$name.v1.json")).readText())
 
@@ -40,6 +42,30 @@ class RulesTest {
             }
         }
         results
+    }
+
+    @Test
+    fun statusTransitionsUseObservedPhasesAndRetainHistoryAcrossResume() {
+        val type = "ContestStatusTransitions"
+        val start = (contest.phase as Phase.Running).startedAt
+        val before = contest.copy(phase = Phase.Before(null, start))
+        val live = contest.copy(freezeTimeMs = 240.minutes.inWholeMilliseconds)
+        val frozen = live.copy(phase = Phase.Running(start, start + 241.minutes, false))
+        val over = frozen.copy(phase = Phase.Over(start, start + 300.minutes, start + 241.minutes))
+        val final = over.copy(phase = Phase.Finalized(start, start + 300.minutes, start + 301.minutes, null))
+        val inputs = arrayOf(before, live, ac, live, frozen, frozen, over, final)
+        val results = evaluate(type, *inputs)
+        val messages = results.map { it.candidates.single() }
+        assertEquals(listOf(2L, 5L, 7L), results.map { it.sequence })
+        assertEquals(listOf(4L, 5L), results[1].dependencies)
+        assertEquals(listOf("contest:start", "contest:freeze", "contest:finish"), messages.map { it.logicalKey })
+        assertEquals(listOf(0L, 14400000L, 18000000L), messages.map { it.contestTimeMs })
+        assertEquals(listOf("Contest has started", "Scoreboard is now frozen until the end of the contest", "Contest is now over"), messages.map { it.message })
+        assertTrue(messages.all { it.priority == CommentaryPriority.BREAKING && it.submissionIds.isEmpty() && it.teamIds.isEmpty() && it.problemIds.isEmpty() })
+        assertEquals(results.drop(2), evaluate(type, *inputs, committedThrough = 5))
+        assertEquals(listOf(messages.first(), messages.last()), evaluate(type, final).flatMap { it.candidates })
+        val late = evaluate(type, frozen.copy(freezeTimeMs = null))
+        assertEquals(241.minutes.inWholeMilliseconds, late.last().candidates.single().contestTimeMs)
     }
 
     @Test

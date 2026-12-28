@@ -34,6 +34,7 @@ private class Settings(private val path: String, private val values: Map<String,
 }
 
 private val factories = mapOf<String, (Settings) -> Rule>(
+    "ContestStatusTransitions" to { ContestStatusTransitions },
     "ProblemFirstSolved" to { ProblemFirstSolved },
     "RankingChange" to { settings ->
         RankingChange(settings.threshold("breakingPrioRanks", 5), settings.threshold("normalPrioRanks", 10))

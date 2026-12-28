@@ -325,8 +325,9 @@ The worker ID, scoreboard responsibility and sorted rule assignments define chec
 
 The [rule engine](../katalyzer/src/main/kotlin/org/icpclive/autoanalyst/katalyzer/Rules.kt) evaluates each input after live-v3 has applied all derived changes. A single rejudgement can change first-solve status on another submission. Katalyzer compares the states immediately before and after that input, so intermediate derived events cannot generate extra candidates. The adapter keeps native rankings and optimistic calculations inside the live-v3 boundary.
 
-| ICPC rule | Evaluation and identity |
+| Rule | Evaluation and identity |
 |---|---|
+| `ContestStatusTransitions` | Use `contest:start`, `contest:freeze` and `contest:finish` on observed phase changes, independent of scoring mode. Start and finish use zero and contest duration. A frozen running state uses the configured freeze offset or the observed offset if unscheduled. A coalesced finish alone cannot establish a historical freeze. |
 | `ProblemFirstSolved` | Gaining first-solve status yields a [candidate](../api/src/test/resources/contracts/v1/first-solve.json) under `submission:{id}`. Losing it or observing a judged non-first submission yields a successful empty outcome. This covers a replay that starts with a corrected verdict. Restoration reuses the key. |
 | `RankingChange` | A new verdict that changes solved status yields a transition under `submission:{id}:solved` or `submission:{id}:lost`. A verdict without a transition yields an empty result on the submission. |
 | `RankPredictor` | Evaluate `submission:{id}` on its first observation only when pending. Use live-v3's optimistic row for that team and normal rows for rivals. Skip projections for multiple pending attempts on one problem. At or after freeze, use the team's actual rank for a submission notice. A later judgement leaves the prediction alone. |
