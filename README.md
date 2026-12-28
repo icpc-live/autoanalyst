@@ -233,6 +233,14 @@ The [result and checkpoint protocol](docs/autoanalyst-api-design.md#durable-comp
 
 Stop a worker with SIGTERM to release its assignments. After a crash or failed release, check `/workers` for the session ID and verify which worker you intend to retire. Append `--replace-session <sessionId>` to the new `serve` command to replace that entire assignment atomically. A conflict exits with code 1. The API retains ownership across restarts and never transfers it on a heartbeat timeout.
 
+## Code Analyzer
+
+Build with `./gradlew :code-analyzer:installDist`. Use native Git and a dedicated, private, initially empty directory for each contest's bare repository. Put [analyzer.yaml](examples/config/code-analyzer/analyzer.yaml) under `code-analyzer/` alongside the shared config. Relative analyzer paths resolve from that YAML file. Supply either a local root containing `team2/`, `team3/` and similar directories, or the CDS API base with a teams resource containing ZIP backup links. Credentials stay in a separate password file. Downloads use the configured origin only. Keep the server's local time zone consistent with ZIP timestamps.
+
+`code-analyzer/build/install/code-analyzer/bin/code-analyzer serve --config examples/config` runs independent capture and analysis loops. Use `validate-config` for an offline settings check, `capture` for a single collection, `drain` for pending commits, `scan` to resubmit the entire history and `simulate` to replay at the configured rate. Scan and simulation leave the live acknowledgement untouched. All three delivery modes use the same immutable commit IDs. Point simulation at a disposable contest API.
+
+The collector retains configured source extensions and timestamp evidence from adjacent Emacs and Vim autosaves. It skips symlinks and Git metadata. Multiple backups go under `backup_1/`, `backup_2/` and so on. A failed team retains its last snapshot. Each archive download and the total expanded files per team are limited to 64 MiB. A capture tag, `manifest.json` and Git blobs preserve the input. The API receives file statistics and references only. `refs/analyzer/ack` advances after acceptance. If delivery fails, fix the reported issue and resume with the same repository.
+
 ## Record edits and read the timeline
 
 Send [a batch](api/src/test/resources/contracts/v1/edit-batch.json) to `PUT /api/v1/contests/practice/edit-batches/{batchId}` on the internal listener. Reuse the source, batch ID and identical body on retry. A changed payload returns 409. Team and problem references use visible IDs. Paths are relative and unique per team in a batch. The optional `inferredProblemId` seeds attribution until M6.

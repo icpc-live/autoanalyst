@@ -75,7 +75,7 @@ internal fun ActiveContest.View.timeline(filter: TimelineFilter): Timeline {
             }.forEach { (id, batch, recorded) ->
                 batch.edits.forEachIndexed { index, edit ->
                     if (edit.teamId in teams && (edit.inferredProblemId == null || edit.inferredProblemId in problems) && filter.matches(edit.teamId, edit.inferredProblemId)) {
-                        items.add(TimelineItem("edit:${batch.source}:$id:$index", (edit.modifiedAt - start).inWholeMilliseconds, recorded, observation = Observation(batch.source, id, edit)))
+                        items.add(TimelineItem("edit:${batch.source}:$id:$index", (edit.modifiedAt - start).inWholeMilliseconds, recorded, observation = Observation(batch.source, id, edit, batch.gitTag)))
                     }
                 }
             }

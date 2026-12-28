@@ -120,7 +120,7 @@ M5.3 separates read-only views, note editing and seeded activity.
 ## M6 — Collect and attribute real edits
 
 - [x] **M6.1** Implement Kotlin capture for local directories and CDS backups with native Git, team isolation, capture manifests and simulation from recorded history. Test failed fetches, paths, timestamps and autosaves without content changes.
-- [ ] **M6.2** Process immutable commit pairs independently of capture. Submit idempotent edit batches. Resume from the last acknowledgement after an outage and verify a standalone rescan cannot double-count edits.
+- [x] **M6.2** Process immutable commit pairs independently of capture. Submit idempotent edit batches. Resume from the last acknowledgement after an outage and verify a standalone rescan cannot double-count edits.
 - [ ] **M6.3** Port the inference precedence with reference examples. Support later inference revisions, time-scoped assign, ignore and clear operations through the API, CLI and iCAT. Keep evidence and manual history separate.
 - [ ] **M6.4** Complete file views, activity buckets, timeline filters and interactive ECharts. Invalidate old and new assignments while retaining chart zoom. Repeat the M4 rebuild checks with edits and overrides arriving during staging.
 
@@ -129,6 +129,8 @@ M5.3 separates read-only views, note editing and seeded activity.
 **M6.1a verification.** `:code-analyzer:test` and `:code-analyzer:installDist` passed with a temporary native Git repository. The local capture test covers nested names, symlink exclusion, unchanged content and timestamp changes.
 
 **M6.1 verification.** `:code-analyzer:test` and `:code-analyzer:installDist` passed. A loopback CDS served multiple team archives, a failed download, a traversal entry and a corrupt ZIP. The collector kept the previous team snapshots, retained Vim autosave metadata and replayed the commit sequence at double speed.
+
+**M6.2 verification.** The analyzer tests diffed immutable blobs, including first creation, replacements, a zero-line autosave and deletion. After a simulated lost receipt, restart and a standalone rescan produced identical batches and one contiguous acknowledgement. The packaged API duplicate and forced rebuild test passed with regenerated types.
 
 ## M7 — Complete analysis and rehearse deployment
 

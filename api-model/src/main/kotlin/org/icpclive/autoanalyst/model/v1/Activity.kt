@@ -14,16 +14,19 @@ data class Edit(
     val linesRemoved: Int,
     val languageId: String? = null,
     val inferredProblemId: String? = null,
+    val blobId: String? = null,
+    val autosavedAt: Instant? = null,
+    val deleted: Boolean = false,
 )
 
 @Serializable
-data class EditBatch(val source: String, val capturedAt: Instant, val edits: List<Edit>)
+data class EditBatch(val source: String, val capturedAt: Instant, val edits: List<Edit>, val gitTag: String? = null)
 
 @Serializable
 data class EditReceipt(val source: String, val batchId: String, val count: Int)
 
 @Serializable
-data class Observation(val source: String, val batchId: String, val edit: Edit)
+data class Observation(val source: String, val batchId: String, val edit: Edit, val gitTag: String? = null)
 
 @Serializable
 data class TimelineItem(

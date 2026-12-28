@@ -8,7 +8,7 @@ import java.security.MessageDigest
 import kotlin.time.Instant
 
 @Serializable
-internal data class FileRecord(val path: String, val size: Long, val modifiedAt: Instant, val blob: String, val autosavedAt: Instant? = null)
+internal data class FileRecord(val path: String, val size: Long, val modifiedAt: Instant, val blob: String, val languageId: String, val lineCount: Int, val autosavedAt: Instant? = null)
 
 @Serializable
 internal data class Capture(val contestId: String, val source: String, val capturedAt: Instant, val teams: Map<String, List<FileRecord>>)
@@ -59,6 +59,11 @@ internal class History(val directory: Path) {
         }
         return blob(data)
     }
+    fun ack() = git("for-each-ref", "--format=%(objectname)", "refs/analyzer/ack").ifEmpty { null }
+    fun acknowledge(commit: String, previous: String?) {
+        git("update-ref", "refs/analyzer/ack", commit, previous ?: "0".repeat(commit.length))
+    }
+
     fun commits(after: String? = null): List<String> {
         val end = head() ?: return emptyList()
         if (after != null) {

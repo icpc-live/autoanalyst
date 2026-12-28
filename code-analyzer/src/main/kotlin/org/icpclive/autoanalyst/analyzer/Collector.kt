@@ -71,7 +71,9 @@ internal class Collector(private val config: Configuration, private val history:
             val name = file.path.substringAfterLast('/')
             val dir = file.path.dropLast(name.length)
             val autosave = listOfNotNull(paths["$dir#$name#"], paths["$dir.$name.swp"]).maxOfOrNull { it.time }
-            FileRecord(file.path, file.data.size.toLong(), file.time, history.sourceBlob(file.data, last[file.path]?.blob), autosave)
+            val language = settings.extensions.getValue(file.path.substringAfterLast('.').lowercase())
+            val lines = file.data.count { it == 10.toByte() } + if (file.data.isNotEmpty() && file.data.last() != 10.toByte()) 1 else 0
+            FileRecord(file.path, file.data.size.toLong(), file.time, history.sourceBlob(file.data, last[file.path]?.blob), language, lines, autosave)
         }
     }
 }

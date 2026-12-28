@@ -902,6 +902,10 @@ export interface components {
             linesRemoved: number;
             languageId?: string | null;
             inferredProblemId?: string | null;
+            blobId?: string | null;
+            /** Format: date-time */
+            autosavedAt?: string | null;
+            deleted?: boolean;
         };
         /** EditBatch */
         EditBatch: {
@@ -909,12 +913,14 @@ export interface components {
             /** Format: date-time */
             capturedAt: string;
             edits: components["schemas"]["Edit"][];
+            gitTag?: string | null;
         };
         /** Observation */
         Observation: {
             source: string;
             batchId: string;
             edit: components["schemas"]["Edit"];
+            gitTag?: string | null;
         };
         /** SubmissionRevision */
         SubmissionRevision: {
