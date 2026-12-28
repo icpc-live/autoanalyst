@@ -14,7 +14,12 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class ClicsFixture : AutoCloseable {
     val lines = requireNotNull(javaClass.getResource("/contest.ndjson")).readText().trim().lines()
     val requests = AtomicInteger()
+    val connections = AtomicInteger()
     val feed = LinkedBlockingQueue<String>()
+
+    fun disconnect() {
+        feed.add("disconnect")
+    }
 
     @Volatile var rest = lines
 
@@ -30,10 +35,12 @@ internal class ClicsFixture : AutoCloseable {
             exchange.use {
                 val resource = it.requestURI.path.removePrefix(path).removePrefix("/").ifEmpty { "contest" }
                 if (resource == "event-feed") {
+                    connections.incrementAndGet()
                     it.responseHeaders.add("Content-Type", "application/x-ndjson")
                     it.sendResponseHeaders(200, 0)
                     while (true) {
                         val line = feed.poll(200, TimeUnit.MILLISECONDS).orEmpty()
+                        if (line == "disconnect") return@createContext
                         it.responseBody.write("$line\n".toByteArray())
                         it.responseBody.flush()
                     }

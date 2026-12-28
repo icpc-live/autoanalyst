@@ -5,6 +5,19 @@ import kotlin.test.assertEquals
 
 class StartupTimersTest {
     @Test
+    fun targetAndFirstUpdateCanArriveInEitherOrder() {
+        val timers = StartupTimers(SynchronizationConfig())
+        assertEquals("initial_data", timers.phase)
+        assertEquals(120_000, timers.remaining(0))
+        timers.changed(90_000)
+        assertEquals("rest_target", timers.phase)
+        timers.targetReady(100_000)
+        assertEquals("matching", timers.phase)
+        assertEquals(1, timers.remaining(109_999))
+        assertEquals(0, timers.remaining(110_000))
+    }
+
+    @Test
     fun independentDeadlinesStartFromTheirPrerequisites() {
         val first = StartupTimers(SynchronizationConfig())
         first.targetReady(50_000)

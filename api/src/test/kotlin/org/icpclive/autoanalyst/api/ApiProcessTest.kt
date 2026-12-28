@@ -823,10 +823,14 @@ class ApiProcessTest {
         }
     }
 
-    private fun httpInput(fixture: ClicsFixture, timers: String) {
+    private fun httpSource(fixture: ClicsFixture) {
         directory.resolve("settings.json").writeText(
             """{"type":"clics","feeds":[{"source":"${fixture.url}","contestId":"practice"}]}""",
         )
+    }
+
+    private fun httpInput(fixture: ClicsFixture, timers: String) {
+        httpSource(fixture)
         api.appendText("\ningestion: {settingsFile: settings.json}\nsynchronization: {$timers}")
     }
 
@@ -931,20 +935,102 @@ class ApiProcessTest {
     }
 
     @Test
+    fun transparentReconnectReportsDifferencesUntilOperatorRebuild() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        api.appendText("\nrequiredWorkers: [main]")
+        ClicsFixture().use { upstream ->
+            httpInput(upstream, "consistencyCheckInterval: 250ms")
+            upstream.feed.addAll(upstream.lines)
+            val changed = upstream.lines.toMutableList()
+            changed[11] = changed[11].replace("\"WA\"", "\"AC\"")
+            runApi("serve") { process ->
+                awaitStartup(process)
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        val before = client.contestState("practice")
+                        val messages = client.commentary("practice")
+                        upstream.disconnect()
+                        upstream.rest = changed
+                        // The replay omits the changed judgement and reuses every
+                        // other token. The loader retains its previous verdict.
+                        upstream.feed.addAll(changed.filterIndexed { index, _ -> index != 11 })
+                        awaitCondition { upstream.connections.get() >= 2 && upstream.feed.isEmpty() }
+                        awaitCondition { client.contestStatus("practice").synchronization?.persistent == 1 }
+                        val sync = checkNotNull(client.contestStatus("practice").synchronization)
+                        assertEquals(listOf("submission/101"), sync.sample)
+                        assertTrue(checkNotNull(sync.discrepancyAgeMs) > 0)
+                        assertContains(logs, "persistent_clics_differences")
+                        assertEquals(before, client.contestState("practice"))
+                        assertEquals(listOf(before.generation), client.generations("practice"))
+                        assertEquals(messages, client.commentary("practice"))
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+        // The restarted process gets a fresh connection with its own replay.
+        // A closing HTTP handler must never consume the next client's prefix.
+        ClicsFixture().use { upstream ->
+            val changed = upstream.lines.toMutableList()
+            changed[11] = changed[11].replace("\"WA\"", "\"AC\"")
+            upstream.rest = changed
+            upstream.feed.addAll(changed)
+            httpSource(upstream)
+            runApi("serve", "--rebuild-contest") { process ->
+                awaitStartup(process)
+                AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                    runBlocking {
+                        awaitCondition { client.contestStatus("practice").synchronization?.phase == "live" }
+                        assertEquals(1, client.contestState("practice").generation.id)
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        assertEquals(2, client.contestState("practice").generation.id)
+                        assertEquals(0, client.contestStatus("practice").synchronization?.discrepancies)
+                        val solve = client.commentary("practice").single { it.ruleId == "ProblemFirstSolved" }
+                        assertEquals("submission:101", solve.logicalKey)
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
     fun startupTimeoutsExitWithoutStaging() {
+        val db = TestDatabase()
+        val source = referenceSource(directory)
+        runBlocking {
+            Database.open(DatabaseConfig(db.name, "postgres", directory.resolve("secret"), port = db.port), Secret("test")).use { database ->
+                val staged = GenerationStore(database, "practice").stage(source.replay())
+                database.activate("practice", staged)
+            }
+        }
         for (phase in listOf("initial_data", "matching")) {
             val (internal, external) = ports()
-            configure(internal, external)
+            configure(internal, external, db)
             ClicsFixture().use { upstream ->
                 if (phase == "matching") upstream.feed.addAll(upstream.lines.take(12))
                 val initial = if (phase == "matching") "8s" else "500ms"
                 httpInput(upstream, "initialDataTimeout: $initial, inactivityTimeout: 400ms")
-                runApi("serve") { process ->
+                runApi("serve", "--rebuild-contest") { process ->
                     assertTrue(process.waitFor(16, TimeUnit.SECONDS), logs)
                     assertEquals(1, process.exitValue(), logs)
                     assertContains(logs, "synchronization_timeout")
                     assertContains(logs, phase)
                     assertFalse("generation_staged" in logs)
+                    db.source.connection.use { connection ->
+                        connection.createStatement().use { statement ->
+                            statement.executeQuery("SELECT id, state FROM generation").use { rows ->
+                                assertTrue(rows.next())
+                                assertEquals(1, rows.getLong(1))
+                                assertEquals("active", rows.getString(2))
+                                assertFalse(rows.next())
+                            }
+                        }
+                    }
                 }
             }
         }
