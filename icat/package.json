@@ -3,10 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "install-browser": "playwright install chromium --only-shell",
+    "browser": "playwright test",
+    "format": "prettier --write src e2e *.ts eslint.config.js",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "lint": "tsc --noEmit && eslint src && prettier --check src",
+    "lint": "tsc --noEmit && eslint src e2e && prettier --check src e2e *.ts eslint.config.js",
     "generate": "openapi-typescript ../api/build/openapi.json -o src/generated.d.ts"
   },
   "dependencies": {

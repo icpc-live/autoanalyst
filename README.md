@@ -17,6 +17,8 @@ The AutoAnalyst API ingests a contest through live-v3, stores its history in Pos
 
 Run `./gradlew :icat:build`. Set `icatDirectory` in `api.yaml` to the absolute path of `icat/build/dist` (or a copy containing only these public files). Open `http://127.0.0.1:8100/icat/contests/practice/status` with the configured contest ID. Leave the setting out to run the API alone.
 
+Use `/icat/contests/practice/` for the live workspace. Choose a preset, drag tabs or splitters to arrange panels, and save a named layout in this browser. Pause affects only the selected panel. Pins, reading positions and unfinished notes stay in the tab. The analyst name is a display label. Open a commentary revision link to review history or edit, withdraw and restore a human message. New notes and corrections go to broadcast immediately.
+
 For development, use `./gradlew :icat:npmInstall` and `sh icat/node.sh run dev`. Open the same path on the Vite port. Set `ICAT_API` to change the proxy target from `http://127.0.0.1:8100`. The build downloads checksum-pinned Node 22.22.0 with npm 10.9.4 on macOS or Linux. `./gradlew generateApiTypes` exports OpenAPI from a disposable API process and replaces `icat/src/generated.d.ts`. Review and commit this file. `./gradlew :icat:checkApiTypes` compares without writing. Backend tasks such as `:api:test` need no Node installation.
 
 ## Build
@@ -28,7 +30,7 @@ Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository
 ./gradlew build
 ```
 
-The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged process tests. Both run during `check` and `build`. Run `./gradlew lint` to check Kotlin compilation and style or `./gradlew format` to apply ktlint fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
+The first run downloads Gradle, plugins and dependencies. Use `./gradlew test` for unit tests and `./gradlew integrationTest` for database and packaged process tests. Both run during `check` and `build`, along with `./gradlew e2eTest`. The browser task installs Playwright’s Chromium headless shell on first use. It starts the packaged API and Katalyzer, serves the production iCAT bundle and checks the [reference contest](#reference-contest). Browser failures retain traces under `icat/build/playwright/`. Run `./gradlew lint` to check Kotlin compilation and style plus ESLint, TypeScript and Prettier or `./gradlew format` to apply ktlint and Prettier fixes. [CI](.github/workflows/build.yml) runs the build on every push and retains test reports for seven days.
 
 Integration tests start a temporary PostgreSQL 18.7 server through Zonky on Linux x86-64 or Apple Silicon. Run as a regular user with an executable temporary directory. Each test gets an isolated database cloned from a prepared template or, for fresh startup tests, from PostgreSQL's empty template. All connections stay on loopback. Tests need no Docker, local database installation or contest credentials.
 

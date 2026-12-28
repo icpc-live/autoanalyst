@@ -29,3 +29,6 @@ for (task in listOf(types, freshness)) {
 }
 
 tasks.check { dependsOn(test, lint, freshness) }
+
+npmTask("installBrowser", "install-browser")
+npmTask("format", "format")

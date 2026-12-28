@@ -595,6 +595,38 @@ class ApiProcessTest {
     }
 
     @Test
+    @Tag("browser")
+    fun packagedAnalystWorkspace() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        val frontend = Path.of(System.getProperty("icat.home"))
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nicatDirectory: ${frontend.resolve("build/dist")}")
+        runApi("serve") { process ->
+            awaitStartup(process)
+            runBlocking {
+                withMain {
+                    awaitCondition { status(internal, "/health/ready") == 200 }
+                    val runner = ProcessBuilder("sh", "node.sh", "run", "browser").directory(frontend.toFile())
+                    runner.environment()["ICAT_API"] = "http://127.0.0.1:$internal"
+                    runner.environment()["BROADCAST_API"] = "http://127.0.0.1:$external/api/contests/contest"
+                    val report = directory.resolve("browser.log")
+                    val test = runner.redirectErrorStream(true).redirectOutput(report.toFile()).start()
+                    try {
+                        assertTrue(test.waitFor(120, TimeUnit.SECONDS), report.readText())
+                        assertEquals(0, test.exitValue(), report.readText())
+                    } finally {
+                        if (test.isAlive) {
+                            test.descendants().forEach { it.destroyForcibly() }
+                            test.destroyForcibly().waitFor()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun editBatchSurvivesDuplicateDeliveryAndForcedRebuild() {
         val (internal, external) = ports()
         configure(internal, external)

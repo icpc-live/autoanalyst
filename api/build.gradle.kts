@@ -87,8 +87,27 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     shouldRunAfter(tasks.test)
 }
 
+val e2eTest = tasks.register<Test>("e2eTest") {
+    group = "verification"
+    description = "Run packaged iCAT, API and Katalyzer against the reference contest in Chromium."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("browser") }
+    dependsOn(tasks.installDist, ":katalyzer:installDist", ":icat:bundle", ":icat:installBrowser")
+    val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
+    val frontend = rootProject.file("icat")
+    inputs.dir(workerHome)
+    inputs.dir(frontend.resolve("e2e"))
+    inputs.dir(frontend.resolve("build/dist"))
+    inputs.file(frontend.resolve("playwright.config.ts"))
+    systemProperty("katalyzer.home", workerHome)
+    systemProperty("api.home", tasks.installDist.get().destinationDir)
+    systemProperty("icat.home", frontend)
+    shouldRunAfter(integrationTest)
+}
+
 tasks.check {
-    dependsOn(integrationTest)
+    dependsOn(integrationTest, e2eTest)
 }
 
 tasks.register<Test>("exportOpenApi") {

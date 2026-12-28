@@ -85,7 +85,7 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 - [x] **M5.2** Implement the shared per-tab synchronizer, Zustand state, applied cursor and TanStack Query invalidations. Test reconnect, reload from zero, late responses, generation replacement, historical notification suppression and persistent connection warnings.
 - [x] **M5.3** Build scoreboard, team, problem, submission, commentary, note editing and status views. Implement the edit-batch API and seed one observation through HTTP. Show filtered activity and the contest timeline. Resolve the [legacy scoreboard and activity callers](autoanalyst-api-design.md#compatibility-and-design-limits) explicitly.
 - [x] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
-- [ ] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
+- [x] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
 
 ### Delivery order for M5
 
@@ -114,6 +114,8 @@ M5.3 separates read-only views, note editing and seeded activity.
 **M5.3 verification.** The packaged API and Kotlin client submitted and retried a fixture over HTTP, rejected a changed batch and an invalid path, checked team, problem and time filters, then forced a rebuild. The edit and its single invalidation survived. `:icat:check` passed. M5.5 covers the pages in Chromium.
 
 **M5.4 verification.** `:icat:check` verified all four preset geometries and priority filters. Chromium loaded the classic 2×2 layout, paused one panel with Enter, received a message in another, resumed, navigated away and restored scroll, dragged a splitter, opened and closed a standings tab, saved and reloaded a named layout, retained a pin and reset to the preset. One stream served the tab across routes.
+
+**M5.5 verification.** JDK 21 `./gradlew --offline --warning-mode=fail clean build` passed with 35 JVM unit tests, 53 integration tests, the packaged Chromium scenario, the OpenAPI export and 8 frontend tests. After extending workspace coverage, `./gradlew :icat:format e2eTest :icat:check` and the root build passed again. The browser confirmed both ranks and penalties, first solve, WA/AC history, one seeded edit, the live note and both external reads, corrections, conflict handling, withdrawal and restoration. CI retains traces on failure. The published live-v3 pin and adapter did not change, so the optional composite check was skipped. Real capture and interactive charts remain in M6. Rejected-submission commentary remains in M7.1.
 
 ## M6 — Collect and attribute real edits
 
