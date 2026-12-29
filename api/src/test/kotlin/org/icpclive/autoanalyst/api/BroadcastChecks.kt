@@ -53,8 +53,9 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
     private val JsonObject.token get() = getValue("token").jsonPrimitive.content
     private val JsonObject.data get() = getValue("data").jsonObject
 
-    private fun BufferedReader.nextEvent(): JsonObject {
-        val line = generateSequence { readLine() }.first { it.isNotBlank() }
+    private fun BufferedReader.nextEvent() = parseEvent(generateSequence { readLine() }.first { it.isNotBlank() })
+
+    private fun parseEvent(line: String): JsonObject {
         val event = Json.parseToJsonElement(line).jsonObject
         assertEquals(setOf("type", "id", "data", "token"), event.keys)
         assertEquals(JsonPrimitive("commentary"), event["type"])
@@ -64,6 +65,14 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
         assertEquals(JsonNull, event.data["source_id"])
         assertTrue(event.data.keys.all { it in allowed }, line)
         return event
+    }
+
+    fun replayedMessages(): Map<Long, List<String>> = stream().use { reader ->
+        // The local server ends the committed prefix with a blank line.
+        reader.lineSequence().takeWhile { it.isNotBlank() }.map(::parseEvent).groupBy(
+            { it.data.getValue("id").jsonPrimitive.content.toLong() },
+            { it.data.getValue("message").jsonPrimitive.content },
+        )
     }
 
     suspend fun verifyLive(client: AutoAnalystClient) {

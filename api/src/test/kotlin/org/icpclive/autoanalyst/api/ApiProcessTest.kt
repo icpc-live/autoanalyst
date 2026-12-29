@@ -239,13 +239,17 @@ class ApiProcessTest {
         return builder.directory(root.toFile()).redirectErrorStream(true).redirectOutput(directory.resolve(logName).toFile()).start()
     }
 
-    private suspend fun withMain(block: suspend () -> Unit) {
-        directory.resolve("workers").createDirectories().resolve("main.yaml").writeText(requireNotNull(javaClass.getResource("/main.yaml")).readText())
-        val worker = startWorker(directory, "main", "main.log")
+    private suspend fun withMain(block: suspend () -> Unit) = withWorker("main", block)
+
+    private suspend fun withSources(block: suspend () -> Unit) = withWorker("sources", block)
+
+    private suspend fun withWorker(id: String, block: suspend () -> Unit) {
+        directory.resolve("workers").createDirectories().resolve("$id.yaml").writeText(requireNotNull(javaClass.getResource("/$id.yaml")).readText())
+        val worker = startWorker(directory, id, "$id.log")
         try {
             block()
         } catch (failure: Throwable) {
-            throw AssertionError(directory.resolve("main.log").readText(), failure)
+            throw AssertionError(directory.resolve("$id.log").readText(), failure)
         } finally {
             worker.destroy()
             if (!worker.waitFor(5, TimeUnit.SECONDS)) worker.destroyForcibly().waitFor()
@@ -359,9 +363,16 @@ class ApiProcessTest {
         val db = TestDatabase()
         configure(internal, external, db)
         referenceSource(directory)
-        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}")
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nsources: {enabled: true}")
         val file = directory.resolve("contest.ndjson")
-        val lines = file.readText().trim().lines()
+        val raw = file.readText().trim().lines()
+        val lines = raw.toMutableList()
+        lines[10] = raw[10].attach("101")
+        lines[14] = raw[14].attach("103")
+        archive("101", "a\nb\nc")
+        archive("103", "a\nB\nc")
+        val broadcast = BroadcastChecks(external, directory)
+        data class Replay(val messages: List<Commentary>, val published: Map<Long, List<String>>, val generationId: Long)
         fun snapshot() = db.source.connection.use { connection ->
             connection.createStatement().use { statement ->
                 fun rows(sql: String) = statement.executeQuery(sql).use { results ->
@@ -374,28 +385,48 @@ class ApiProcessTest {
                 )
             }
         }
-        fun reconstruct(input: List<String>): List<Commentary> {
+        fun reconstruct(input: List<String>, missing: String? = null, resume: Long? = null): Replay {
             file.writeText(input.joinToString("\n", postfix = "\n"))
-            var messages = emptyList<Commentary>()
+            lateinit var replay: Replay
             val attempts = List(2) { attempt ->
                 val args = if (attempt == 0) emptyArray() else arrayOf("--rebuild-contest")
                 runApi("serve", *args) { process ->
                     awaitStartup(process)
                     AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
                         runBlocking {
-                            withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
-                            messages = client.commentary("practice", includeRetracted = true)
+                            // Settle optional work before activation so the two passes
+                            // compare the same coverage, including any deferred subject.
+                            withSources {
+                                awaitCondition {
+                                    val progress = client.workers("practice").sessions.singleOrNull { it.workerId == "sources" }?.progress
+                                        ?: return@awaitCondition false
+                                    if (missing == null) return@awaitCondition progress.lag == 0L
+                                    val gap = progress.incomplete.singleOrNull() ?: return@awaitCondition false
+                                    gap.fromSequence == gap.throughSequence && progress.committedThrough > 0
+                                }
+                                withMain {
+                                    awaitCondition {
+                                        val main = client.workers("practice").sessions.singleOrNull { it.workerId == "main" }
+                                        main?.progress?.lag == 0L && status(internal, "/health/ready") == 200
+                                    }
+                                }
+                                if (missing != null) assertEquals(SourceStatus.UNAVAILABLE, client.submissionFiles("practice", missing).status)
+                                val active = client.contestState("practice").generation
+                                if (attempt == 0 && resume != null) assertEquals(resume, active.id)
+                                if (attempt == 1) assertTrue(active.id > replay.generationId)
+                                replay = Replay(client.commentary("practice", includeRetracted = true), broadcast.replayedMessages(), active.id)
+                            }
                         }
                     }
                     process.destroy()
                     assertTrue(process.waitFor(10, TimeUnit.SECONDS))
                 }
-                snapshot()
+                snapshot() to replay.published
             }
             assertEquals(attempts.first(), attempts.last())
-            return messages
+            return replay
         }
-        val initial = reconstruct(lines.take(11))
+        val initial = reconstruct(lines.take(11)).messages
         assertEquals("Contest has started", initial.single { it.ruleId == "ContestStatusTransitions" && it.logicalKey == "contest:start" }.content.message)
         val original = initial.single { it.ruleId == "RankPredictor" }
         assertEquals("RankPredictor", original.ruleId)
@@ -403,7 +434,25 @@ class ApiProcessTest {
         // The later solve arrives first. The original pending state of 101
         // disappears in preload and a duplicate 102 event is redelivered.
         val reordered = lines.take(12) + lines.slice(14..15) + lines.slice(12..13) + lines[13] + lines.last()
-        val recovered = reconstruct(reordered)
+        val (recovered, recoveredFeed) = reconstruct(reordered)
+        assertEquals(
+            setOf(
+                "ContestStatusTransitions",
+                "ProblemFirstSolved",
+                "RankingChange",
+                "RankPredictor",
+                "AllProblemsSolved",
+                "AllTeamsSolvedOneProblem",
+                "RejectedSubmissions",
+                "SmallFixAfterAccepted",
+            ),
+            recovered.map { it.ruleId }.toSet(),
+        )
+        val fix = recovered.single { it.ruleId == "SmallFixAfterAccepted" }
+        assertEquals("submission:103", fix.logicalKey)
+        assertFalse(fix.unverified)
+        assertTrue(fix.enteredFeedAt != null)
+        assertEquals(listOf(fix.content.message), recoveredFeed[fix.id])
         val prediction = recovered.single { it.id == original.id }
         assertTrue(prediction.unverified)
         assertEquals(original.content, prediction.content)
@@ -417,7 +466,17 @@ class ApiProcessTest {
         assertEquals(listOf("102"), problems.content.submissionIds)
         val changed = lines.toMutableList()
         changed[13] = changed[13].replace("\"AC\"", "\"WA\"")
-        val corrected = reconstruct(changed)
+        // A late WA at minute ten replaces 101 as the predecessor of 103.
+        // The previous comparison cannot confirm this pair without 104's ZIP.
+        changed[16] = raw[10].replace("101", "104").replace("0:03:", "0:10:").replace("\"11\"", "\"17\"")
+        changed += raw[11].replace("101", "104").replace("201", "204").replace("0:03:", "0:10:").replace("\"12\"", "\"18\"")
+        changed += raw.last().replace("\"17\"", "\"19\"")
+        val (corrected, pendingFeed, generation) = reconstruct(changed, missing = "104")
+        val uncertain = corrected.single { it.id == fix.id }
+        assertTrue(uncertain.unverified)
+        assertEquals(fix.content, uncertain.content)
+        assertEquals(fix.enteredFeedAt, uncertain.enteredFeedAt)
+        assertEquals(recoveredFeed[fix.id], pendingFeed[fix.id])
         val withdrawn = corrected.single { it.id == solve.id }
         assertTrue(withdrawn.content.retracted)
         assertEquals(solve.enteredFeedAt, withdrawn.enteredFeedAt)
@@ -428,7 +487,25 @@ class ApiProcessTest {
         assertEquals(listOf("103"), corrected.single { it.id == problems.id }.content.submissionIds)
         val rejection = corrected.single { it.ruleId == "RejectedSubmissions" && it.logicalKey == "submission:102" }
         assertEquals("{team:2} fails its first attempt on {problem:bridges} due to WA", rejection.content.message)
-        val restored = reconstruct(lines)
+        // Only the source reference changes. An ordinary restart can close
+        // the gap on the active generation before the forced rebuild.
+        changed[16] = changed[16].attach("104")
+        archive("104", "X\nY\nZ")
+        val (compared, comparedFeed) = reconstruct(changed, resume = generation)
+        val removed = compared.single { it.id == fix.id }
+        assertFalse(removed.unverified)
+        assertTrue(removed.content.retracted)
+        assertEquals(fix.enteredFeedAt, removed.enteredFeedAt)
+        assertEquals(corrected.filterNot { it.id == fix.id }, compared.filterNot { it.id == fix.id })
+        val correction = "Correction. This commentary has been withdrawn."
+        assertEquals(listOf(fix.content.message, correction), comparedFeed[fix.id])
+        val (restored, restoredFeed) = reconstruct(lines)
+        val reinstated = restored.single { it.id == fix.id }
+        assertEquals(fix.content, reinstated.content)
+        assertEquals(fix.enteredFeedAt, reinstated.enteredFeedAt)
+        assertEquals(4, reinstated.revision)
+        assertFalse(reinstated.unverified)
+        assertEquals(listOf(fix.content.message, correction, fix.content.message), restoredFeed[fix.id])
         val milestone = restored.single { it.id == teams.id }
         assertEquals(teams.content, milestone.content)
         assertEquals(teams.enteredFeedAt, milestone.enteredFeedAt)
@@ -1051,16 +1128,20 @@ class ApiProcessTest {
         }
     }
 
+    private fun String.attach(id: String) = replace("\"language_id\"", """"files":[{"href":"$id.zip","mime":"application/zip"}],"language_id"""")
+
+    private fun archive(id: String, text: String) {
+        java.nio.file.Files.write(directory.resolve("$id.zip"), sourceZip("main.cpp" to text.encodeToByteArray()))
+    }
+
     @Test
     fun optionalSourceWorkerRecoversAGapAndReusesBothKindsOfResult() {
         val (internal, external) = ports()
         configure(internal, external)
         referenceSource(directory)
         api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nsources: {enabled: true, retries: 0}")
-        directory.resolve("workers").createDirectories().resolve("sources.yaml").writeText(requireNotNull(javaClass.getResource("/sources.yaml")).readText())
         val feed = directory.resolve("contest.ndjson")
         val lines = feed.readText().trim().lines().toMutableList()
-        fun String.attach(id: String) = replace("\"language_id\"", """"files":[{"href":"$id.zip","mime":"application/zip"}],"language_id"""")
         val end = lines.removeLast()
         for (i in 1..2) {
             val id = (103 + i).toString()
@@ -1071,25 +1152,11 @@ class ApiProcessTest {
         lines[10] = lines[10].attach("101")
         lines[14] = lines[14].attach("103")
         feed.writeText(lines.joinToString("\n", postfix = "\n"))
-        fun archive(id: String, text: String) {
-            java.nio.file.Files.write(directory.resolve("$id.zip"), sourceZip("main.cpp" to text.encodeToByteArray()))
-        }
         archive("101", "a\nb\nc")
         archive("104", "a\nb\nC")
         archive("105", "A\nB\nC")
 
         val log = directory.resolve("sources.log")
-        suspend fun withSources(block: suspend () -> Unit) {
-            val child = startWorker(directory, "sources", "sources.log")
-            try {
-                block()
-            } catch (failure: Throwable) {
-                throw AssertionError(log.readText(), failure)
-            } finally {
-                child.destroy()
-                if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().waitFor()
-            }
-        }
         AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
             suspend fun progress() = client.workers("practice").sessions.singleOrNull { it.workerId == "sources" }?.progress
             suspend fun fixes() = client.commentary("practice").filter { it.ruleId == "SmallFixAfterAccepted" }.sortedBy { it.id }
