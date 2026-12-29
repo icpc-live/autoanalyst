@@ -271,6 +271,34 @@ For each visible ICPC acceptance, the worker compares the source with the team's
 
 Missing files leave a gap in `progress.incomplete` on `GET /workers`. Newer fixes can still appear. The worker checks pending downloads about once a second and failed or unavailable sources about every 30 seconds. [Retry a failed download](#inspect-and-retry-a-download) after correcting the cause. The worker will pick it up without a restart. The bundled reference feed has no ZIPs, so leave this worker off for a standard replay.
 
+### Recompute historical commentary
+
+Run a finite job against the active contest after a rule fix or to review a settings change. The job reads the internal API, replays a fixed input prefix and exits. It takes no live worker role. The live workers can keep running.
+
+Copy [small-fix.yaml](examples/config/recomputation/small-fix.yaml) to `recomputation/` in the contest configuration repository. The `configDirectory` field locates the directory containing `common.yaml` relative to the job file. It defaults to the job file's directory. Use the same explicit rule types, versions and settings as in the [worker configuration](#configure-automatic-commentary).
+
+```sh
+worker=katalyzer/build/install/katalyzer/bin/katalyzer
+job=/path/to/contest/recomputation/small-fix.yaml
+"$worker" validate-config --config "$job"
+"$worker" recompute --config "$job"
+```
+
+The example previews `SmallFixAfterAccepted` for team `1` on `bridges` from minute 10 inclusive to minute 15 exclusive. The job still reads the wrong attempt at minute 3. Use quoted `H:MM:SS` times and team and problem IDs. Omit filters to cover the full prefix. Time filters use submission time. The two solve milestones and contest status transitions require an unfiltered job. A job can combine source and standings rules.
+
+**Start with a dry run.** The default `dryRun: true` leaves commentary and both feeds untouched. The [JSON report](api/src/test/resources/contracts/v1/recompute-report.json) shows the generation and sequence, proposed commentary alongside any previous content, conflicts and deferred subjects. The reference contest has no ZIPs, so the example reports a deferred comparison unless you supply a source-enabled replay.
+
+To apply, use a **new job ID** with `dryRun: false` and rerun the command. This starts a fresh job against the then-current input. Review the resulting report because live input may have changed since the preview. Successful, nonconflicting subjects are applied together. A confirmed empty result can retract an old message. Unavailable files or an absent evaluation leave it alone. Keep the corrected rule deployed for future generations.
+
+| Exit | Operator action |
+|---|---|
+| `0` | Validation succeeded or the job finished without outstanding subjects. |
+| `1` | Inspect the failure. After an interruption or a lost response, repeat the same command with the same job ID and settings. It resumes private staging or returns the saved report. A replaced generation requires a fresh job ID. |
+| `2` | Fix the command or YAML. Validation is offline. The API checks team and problem IDs at registration. |
+| `3` | The report lists conflicts or deferred subjects. Other changes in an apply job have committed. Check live results and ownership, or [retry failed downloads](#inspect-and-retry-a-download), then review outstanding work in a new job. |
+
+See the [recomputation protocol](docs/autoanalyst-api-design.md#historical-recomputation) for conflict handling and recovery.
+
 ### Check first activation
 
 The API waits for the current scoreboard owner to deliver standings at the initial boundary and for every `requiredWorkers` entry to complete all inputs through that point. The example requires `main`. Even with an empty list, a scoreboard is required. A session whose last heartbeat is older than `synchronization.workerHeartbeatTimeout` (default `10s`) cannot satisfy the gate. It retains ownership until released or explicitly replaced. Optional workers can join later.

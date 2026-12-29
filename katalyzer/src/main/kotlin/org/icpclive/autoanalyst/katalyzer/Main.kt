@@ -13,12 +13,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 internal val log = LoggerFactory.getLogger("autoanalyst.katalyzer")
-private const val USAGE = "Usage: katalyzer (serve|validate-config) --config <directory> --worker <id> [--replace-session <id>]"
+private const val USAGE = "Usage: katalyzer (serve|validate-config) --config <directory> --worker <id> [--replace-session <id>]\n       katalyzer (recompute|validate-config) --config <job.yaml>"
 
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
         return
+    }
+    if (args.size == 3 && args[0] in setOf("recompute", "validate-config") && args[1] == "--config" && args[2].isNotBlank()) {
+        exitProcess(recomputeCommand(Path.of(args[2]), args[0] == "validate-config"))
     }
     if (args.size !in setOf(5, 7) || args[0] !in setOf("serve", "validate-config") ||
         args[1] != "--config" || args[2].isBlank() || args[3] != "--worker" ||

@@ -15,6 +15,28 @@ class ConfigurationTest {
     lateinit var directory: Path
 
     @Test
+    fun finiteJobDefaultsToPreviewAndValidatesTimeAndRuleScope() {
+        directory.resolve("common.yaml").writeText("contestId: practice\ntimeZone: UTC\napiUrl: http://localhost:8100")
+        val file = directory.resolve("recompute.yaml")
+        fun read(options: String, rule: String = "RejectedSubmissions"): JobConfig {
+            file.writeText("recomputation: {jobId: inspect, $options}\nrules: [{type: $rule, version: v1}]")
+            return readJob(file)
+        }
+        val options = "from: \"0:03:00\", to: \"0:07:00\", teams: [\"007\"], problems: [bridges]"
+        val request = read(options).request
+        assertEquals(true, request.dryRun)
+        val run = fixture("run") as org.icpclive.autoanalyst.model.v1.Run
+        assertEquals(true, request.scope.includes(run.copy(contestTimeMs = 180000)))
+        assertEquals(false, request.scope.includes(run.copy(contestTimeMs = 420000)))
+        assertEquals(false, request.scope.includes(run.copy(contestTimeMs = 180000, teamId = "7")))
+        assertEquals(false, request.scope.includes(run.copy(contestTimeMs = 180000, problemId = "other")))
+        assertFailsWith<ConfigError> { read(options, "AllProblemsSolved") }
+        assertFailsWith<ConfigError> { read("from: \"0:60:00\"") }
+        assertFailsWith<ConfigError> { read("to: \"0:00:00\"") }
+        assertFailsWith<ConfigError> { read("dryrunTypo: false") }
+    }
+
+    @Test
     fun registrationUsesOnlyWorkerFilesAndHashesEffectiveSettings() {
         directory.resolve("common.yaml").writeText("contestId: practice\ntimeZone: UTC\napiUrl: http://localhost:8100")
         val file = directory.resolve("workers").createDirectories().resolve("extra.yaml")

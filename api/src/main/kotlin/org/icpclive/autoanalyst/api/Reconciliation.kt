@@ -3,8 +3,17 @@ package org.icpclive.autoanalyst.api
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.Generation
+import org.icpclive.autoanalyst.model.v1.RecomputeAction
+import org.icpclive.autoanalyst.model.v1.RecomputeChange
 import org.icpclive.autoanalyst.model.v1.RuleAssignment
 import org.jdbi.v3.core.Handle
+
+// A delayed receipt or worker restart must not undo a manual correction.
+// A genuinely newer input remains eligible for normal live reconciliation.
+private const val RECOMPUTED = """
+    SELECT 1 FROM recomputation_result r JOIN recomputation_job j USING (contest_id, job_id)
+    WHERE r.contest_id = :contest AND j.generation_id = :id AND r.rule_id = :rule AND r.applied
+"""
 
 // Only a successful evaluation can replace the candidates for its own subject.
 // Missing input and absent rules have no effect on existing observations.
@@ -24,11 +33,12 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
             handle.createQuery(
                 """
                 SELECT outcome FROM (
-                    SELECT DISTINCT ON (subject) sequence, outcome FROM analysis_result
+                    SELECT DISTINCT ON (subject) sequence, subject, outcome FROM analysis_result
                     WHERE contest_id = :contest AND generation_id = :id AND rule_id = :rule
                     AND rule_version = :version AND config_hash = :hash
                     ORDER BY subject, sequence DESC
                 ) latest WHERE sequence <= :boundary
+                    AND NOT EXISTS ($RECOMPUTED AND r.subject = latest.subject AND j.through_sequence >= latest.sequence)
                     AND (NOT :snapshotsOnly OR (outcome->>'evaluatedThrough')::bigint = :boundary)
                 """.trimIndent(),
             ).bind("contest", contest).bind("id", generation.id).bind("rule", rule.ruleId)
@@ -60,6 +70,8 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
                 SELECT 1 FROM analysis_result WHERE contest_id = :contest AND generation_id = :id
                 AND rule_id = :rule AND rule_version = :version AND config_hash = :hash
                 AND subject = :subject AND sequence > :sequence
+                UNION ALL
+                $RECOMPUTED AND r.subject = :subject AND j.through_sequence >= :sequence
             )
             """.trimIndent(),
         ).bind("contest", contest).bind("id", generation.id).bind("rule", result.rule.ruleId)
@@ -69,19 +81,36 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
     }
 
     private fun apply(result: AnalysisOutcome) {
+        reconcile(result, dryRun = false)
+    }
+
+    // Caller holds the journal lock. Preview uses the same comparison but
+    // never allocates identities, revisions or feed positions.
+    fun reconcile(result: AnalysisOutcome, dryRun: Boolean): List<RecomputeChange> = buildList {
         val rule = result.rule.ruleId
         val previous = journal.subject(rule, result.subject).associateBy { it.logicalKey }.toMutableMap()
         for (candidate in result.candidates) {
             val content = references.automatic(candidate)
             val old = previous.remove(candidate.logicalKey)
             if (old == null) {
-                journal.create(content, null, rule, candidate.logicalKey, result.subject)
-            } else {
-                journal.revise(old, content, null)
+                add(RecomputeChange(rule, candidate.logicalKey, RecomputeAction.CREATE, content))
+                if (!dryRun) journal.create(content, null, rule, candidate.logicalKey, result.subject)
+            } else if (old.content != content || old.unverified) {
+                val action = when {
+                    old.content.retracted -> RecomputeAction.RESTORE
+                    old.content == content -> RecomputeAction.CONFIRM
+                    else -> RecomputeAction.UPDATE
+                }
+                add(RecomputeChange(rule, candidate.logicalKey, action, content, old.content))
+                if (!dryRun) journal.revise(old, content, null)
             }
         }
         for (old in previous.values) {
-            if (!old.content.retracted) journal.revise(old, old.content.withdrawn(), null)
+            if (!old.content.retracted) {
+                val withdrawn = old.content.withdrawn()
+                add(RecomputeChange(rule, checkNotNull(old.logicalKey), RecomputeAction.RETRACT, withdrawn, old.content))
+                if (!dryRun) journal.revise(old, withdrawn, null)
+            }
         }
     }
 }

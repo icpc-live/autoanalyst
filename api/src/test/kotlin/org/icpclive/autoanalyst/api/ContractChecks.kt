@@ -240,6 +240,10 @@ internal fun verifyContract(baseUrl: String) {
             assertTrue("409" in post.at("responses").jsonObject)
         }
         val generations = "/api/v1/contests/{contestId}/generations"
+        val jobs = "/api/v1/contests/{contestId}/recomputation-jobs"
+        assertEquals("registerRecomputation", spec.at("paths", jobs, "post", "operationId").jsonPrimitive.content)
+        assertEquals("stageRecomputation", spec.at("paths", "$jobs/{jobId}/results", "post", "operationId").jsonPrimitive.content)
+        assertEquals("finishRecomputation", spec.at("paths", "$jobs/{jobId}/finish", "post", "operationId").jsonPrimitive.content)
         assertEquals("listGenerations", spec.at("paths", generations, "get", "operationId").jsonPrimitive.content)
         assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
         val results = spec.at("paths", "$generations/{generationId}/analysis", "post")

@@ -18,7 +18,7 @@ import org.icpclive.autoanalyst.model.v1.WorkerFrame
 
 private val ndjson = ContentType("application", "x-ndjson")
 private val unknownGeneration = ApiError("generation_not_found", "Generation not found")
-private val invalidCursor = ApiError("invalid_cursor", "Expected one nonnegative after value within this generation")
+private val invalidCursor = ApiError("invalid_cursor", "Expected 0 <= after <= through and boundary <= through <= head")
 
 internal suspend fun RoutingCall.resolveGeneration(contestId: String, store: GenerationStore): Generation? {
     if (pathParameters["contestId"] != contestId) {
@@ -103,15 +103,18 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
         }
         val values = call.request.queryParameters.getAll("after") ?: listOf("0")
         val after = values.singleOrNull()?.toLongOrNull()
-        if (after == null || after !in 0..generation.throughSequence) {
+        val bounds = call.request.queryParameters.getAll("through")
+        val through = if (bounds == null) generation.throughSequence else bounds.singleOrNull()?.toLongOrNull()
+        if (through == null || through !in generation.boundarySequence..generation.throughSequence || after == null || after !in 0..through) {
             call.respond(HttpStatusCode.BadRequest, invalidCursor)
             return@get
         }
         call.respondBytesWriter(contentType = ndjson) {
             var cursor: Long = after
-            while (cursor < generation.throughSequence) {
+            val pinned = generation.copy(throughSequence = through)
+            while (cursor < through) {
                 // Release the PostgreSQL connection before waiting on a slow worker.
-                for (frame in store.page(generation, cursor)) {
+                for (frame in store.page(pinned, cursor)) {
                     writeStringUtf8(Json.encodeToString<WorkerFrame>(frame) + "\n")
                     cursor = frame.sequence
                 }
@@ -135,6 +138,10 @@ internal fun Route.generationRoutes(contestId: String, store: GenerationStore) {
             query("after") {
                 schema = jsonSchema<Long>()
                 description = "Last applied sequence, default 0"
+            }
+            query("through") {
+                schema = jsonSchema<Long>()
+                description = "Inclusive replay limit between the activation boundary and the current head"
             }
         }
         responses {

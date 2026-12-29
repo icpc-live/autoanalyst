@@ -178,7 +178,7 @@ internal class AnalysisStore(private val database: Database, private val contest
 
 private fun validSubject(subject: String) = subject.isNotBlank() && subject.encodeToByteArray().size <= 1024 && '\u0000' !in subject
 
-private fun AnalysisOutcome.valid(head: Long) = sequence in 1..head && validSubject(subject) &&
+internal fun AnalysisOutcome.valid(head: Long) = sequence in 1..head && validSubject(subject) &&
     (evaluatedThrough ?: sequence) >= sequence &&
     (inputKey?.let { evaluatedThrough != null && it.matches(Regex("[0-9a-f]{64}")) } != false) &&
     dependencies.all { it in 1..sequence } && candidates.distinctBy { it.logicalKey }.size == candidates.size &&

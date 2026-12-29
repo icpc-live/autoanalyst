@@ -50,6 +50,12 @@ import org.icpclive.autoanalyst.model.v1.MappingRevision
 import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.icpclive.autoanalyst.model.v1.NoteWrite
 import org.icpclive.autoanalyst.model.v1.Problem
+import org.icpclive.autoanalyst.model.v1.RecomputeBatch
+import org.icpclive.autoanalyst.model.v1.RecomputeFinish
+import org.icpclive.autoanalyst.model.v1.RecomputeJob
+import org.icpclive.autoanalyst.model.v1.RecomputeReceipt
+import org.icpclive.autoanalyst.model.v1.RecomputeReport
+import org.icpclive.autoanalyst.model.v1.RecomputeRequest
 import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoreboard
@@ -204,6 +210,28 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
         setBody(request)
     }.checked().body()
 
+    suspend fun recompute(contestId: String, request: RecomputeRequest): RecomputeJob = http.post {
+        contestPath(contestId, "recomputation-jobs")
+        contentType(ContentType.Application.Json)
+        setBody(request)
+    }.checked().body()
+
+    suspend fun stageRecomputation(contestId: String, jobId: String, batch: RecomputeBatch): RecomputeReceipt = http.post {
+        contestPath(contestId, "recomputation-jobs", jobId, "results")
+        contentType(ContentType.Application.Json)
+        setBody(batch)
+    }.checked().body()
+
+    suspend fun finishRecomputation(contestId: String, jobId: String, finish: RecomputeFinish): RecomputeReport = http.post {
+        contestPath(contestId, "recomputation-jobs", jobId, "finish")
+        timeout {
+            requestTimeoutMillis = 120_000
+            socketTimeoutMillis = 120_000
+        }
+        contentType(ContentType.Application.Json)
+        setBody(finish)
+    }.checked().body()
+
     suspend fun workers(contestId: String): WorkerDirectory = http.get { contestPath(contestId, "workers") }.checked().body()
 
     suspend fun register(contestId: String, registration: WorkerRegistration): WorkerSession = http.post {
@@ -264,10 +292,11 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
     suspend fun generation(contestId: String, id: Long): Generation = http.get { contestPath(contestId, "generations", id.toString()) }.checked().body()
 
     // A collector owns its applied cursor. Never reconnect on its behalf after delivering a frame.
-    fun eventFeed(contestId: String, id: Long, after: Long = 0): Flow<WorkerFrame> = flow {
+    fun eventFeed(contestId: String, id: Long, after: Long = 0, through: Long? = null): Flow<WorkerFrame> = flow {
         http.prepareGet {
             contestPath(contestId, "generations", id.toString(), "event-feed")
             parameter("after", after)
+            parameter("through", through)
             timeout {
                 requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
                 socketTimeoutMillis = 30_000
@@ -288,6 +317,7 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
                     }
 
                     is WorkerFrame.SyncComplete -> {
+                        check(through == null || cursor == through) { "Unexpected recomputation boundary" }
                         check(frame.throughSequence == cursor) { "Worker feed boundary mismatch" }
                         check(frame.boundarySequence in 1..cursor) { "Invalid activation boundary" }
                         complete = true

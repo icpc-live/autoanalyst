@@ -20,6 +20,12 @@ import org.icpclive.autoanalyst.model.v1.AnalysisHistory
 import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
+import org.icpclive.autoanalyst.model.v1.RecomputeBatch
+import org.icpclive.autoanalyst.model.v1.RecomputeFinish
+import org.icpclive.autoanalyst.model.v1.RecomputeJob
+import org.icpclive.autoanalyst.model.v1.RecomputeReceipt
+import org.icpclive.autoanalyst.model.v1.RecomputeReport
+import org.icpclive.autoanalyst.model.v1.RecomputeRequest
 import org.icpclive.autoanalyst.model.v1.ResultRef
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
@@ -41,6 +47,8 @@ private suspend inline fun <reified T : Any, reified R : Any> RoutingCall.worker
         respond(HttpStatusCode.BadRequest, invalidRequest)
     } catch (_: ContentTransformationException) {
         respond(HttpStatusCode.BadRequest, invalidRequest)
+    } catch (_: UnknownJob) {
+        respond(HttpStatusCode.NotFound, ApiError("unknown_job", "Unknown recomputation job"))
     } catch (_: InvalidWorkerRequest) {
         respond(HttpStatusCode.BadRequest, invalidRequest)
     } catch (_: WorkerConflict) {
@@ -60,6 +68,7 @@ private suspend inline fun <reified T : Any, reified R : Any> RoutingCall.worker
 private inline fun <reified T : Any, reified R : Any> Operation.Builder.workerOperation(id: String, title: String) {
     operationId = id
     summary = title
+    val job = T::class == RecomputeRequest::class || T::class == RecomputeBatch::class || T::class == RecomputeFinish::class
     val generationWrite = T::class == AnalysisWrite::class || T::class == CheckpointWrite::class || T::class == AnalysisHistoryRequest::class
     parameters {
         path("contestId") {
@@ -72,7 +81,13 @@ private inline fun <reified T : Any, reified R : Any> Operation.Builder.workerOp
                 required = true
             }
         }
-        if (T::class != WorkerRegistration::class && T::class != AnalysisWrite::class) {
+        if (job && T::class != RecomputeRequest::class) {
+            path("jobId") {
+                schema = jsonSchema<String>()
+                required = true
+            }
+        }
+        if (!job && T::class != WorkerRegistration::class && T::class != AnalysisWrite::class) {
             path("workerId") {
                 schema = jsonSchema<String>()
                 required = true
@@ -93,20 +108,20 @@ private inline fun <reified T : Any, reified R : Any> Operation.Builder.workerOp
             ContentType.Application.Json { schema = jsonSchema<ApiError>() }
         }
         HttpStatusCode.NotFound {
-            description = if (generationWrite) "Unknown contest or generation" else "Unknown contest"
+            description = "Unknown contest, generation or job"
             ContentType.Application.Json { schema = jsonSchema<ApiError>() }
         }
         HttpStatusCode.Conflict {
             description = "Conflicting ownership, session, outcome or incomplete work"
             ContentType.Application.Json { schema = jsonSchema<ApiError>() }
         }
-        if (generationWrite) {
+        if (generationWrite || job) {
             HttpStatusCode.ServiceUnavailable {
                 description = "Source synchronization in progress"
                 ContentType.Application.Json { schema = jsonSchema<ApiError>() }
             }
         }
-        if (generationWrite || T::class == WorkerHeartbeat::class) {
+        if (generationWrite || job || T::class == WorkerHeartbeat::class) {
             HttpStatusCode.Gone {
                 description = "Generation unavailable"
                 ContentType.Application.Json { schema = jsonSchema<ApiError>() }
@@ -169,4 +184,22 @@ internal fun Route.workerRoutes(contestId: String, store: WorkerStore, generatio
             analysis.complete(generation.id, requireNotNull(call.pathParameters["workerId"]), it)
         }
     }.describe { workerOperation<CheckpointWrite, WorkerProgress>("completeWork", "Confirm a range and return contiguous progress") }
+}
+
+@OptIn(ExperimentalKtorApi::class)
+internal fun Route.recomputationRoutes(contest: String, progress: Progress, jobs: RecomputationStore) {
+    suspend fun RoutingCall.ready(): Boolean {
+        if (progress.ready) return true
+        respond(HttpStatusCode.ServiceUnavailable, ApiError("synchronizing", "Waiting for synchronization"))
+        return false
+    }
+    post("/recomputation-jobs") {
+        if (call.ready()) call.workerRequest<RecomputeRequest, RecomputeJob>(contest) { jobs.register(it) }
+    }.describe { workerOperation<RecomputeRequest, RecomputeJob>("registerRecomputation", "Register or resume a finite job at a fixed input position") }
+    post("/recomputation-jobs/{jobId}/results") {
+        if (call.ready()) call.workerRequest<RecomputeBatch, RecomputeReceipt>(contest) { jobs.stage(requireNotNull(call.pathParameters["jobId"]), it) }
+    }.describe { workerOperation<RecomputeBatch, RecomputeReceipt>("stageRecomputation", "Stage up to 100 final subject outcomes privately") }
+    post("/recomputation-jobs/{jobId}/finish") {
+        if (call.ready()) call.workerRequest<RecomputeFinish, RecomputeReport>(contest) { jobs.finish(requireNotNull(call.pathParameters["jobId"]), it) }
+    }.describe { workerOperation<RecomputeFinish, RecomputeReport>("finishRecomputation", "Check coverage and conflicts, then preview or apply atomically") }
 }

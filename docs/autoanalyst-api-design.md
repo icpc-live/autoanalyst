@@ -72,7 +72,7 @@ One Ktor service has two listeners backed by the same domain services. The propo
 | `/generations`, `/generations/{g}`, `/workers` | Discover active and staged generations, source synchronization, ownership, checkpoints and lag |
 | `/generations/{g}/analysis`, `/generations/{g}/scoreboard`, `/generations/{g}/workers/{workerId}/checkpoint` | Write independently retryable results and progress within one generation |
 | `/scoreboard`, `/commentary`, `/commentary/{id}/history` | Read visible results and revisions, submit or correct analyst notes |
-| `/recomputation-jobs`, `/recomputation-jobs/{id}/results` | Track finite jobs and stage their outcomes separately from live results |
+| `/recomputation-jobs`, `/recomputation-jobs/{jobId}/results`, `/recomputation-jobs/{jobId}/finish` | Register or resume finite jobs, stage private outcomes and preview or apply them |
 | `/edit-batches`, `/files`, `/edits`, `/activity`, `/timeline` | Submit observations, manage inference and overrides, query activity and history |
 
 Internal resources must remain off the external commentary interface. Application-level authentication and role management are deferred. Deployments must isolate internal access and keep privileged source files and server configuration out of browser bootstrap data and public feeds.
@@ -428,19 +428,20 @@ All three routes return HTTP 503 until the first activation commits and while so
 
 ## Historical recomputation
 
-A standalone Katalyzer CLI job runs finite replay without subscribing to live updates. YAML selects rules and optional time, team and problem scopes. The command shape is `katalyzer recompute --config recompute.yaml`. This example is illustrative.
+A standalone Katalyzer CLI job runs finite replay without subscribing to live updates. Use `katalyzer recompute --config recompute.yaml` with a [job file](../examples/config/recomputation/small-fix.yaml). The [operator instructions](../README.md#recompute-historical-commentary) cover offline validation, reports and retries.
 
 ```yaml
-autoAnalyst:
-  contestId: wf2026
+configDirectory: ..
 recomputation:
+  jobId: review-fixes-01
   from: "2:00:00"
   to: "4:00:00"
   teams: ["42", "53"]
   problems: ["bridges"]
   dryRun: true
 rules:
-  - SmallFixAfterAccepted
+  - type: SmallFixAfterAccepted
+    version: v1
 ```
 
 1. Register a temporary job with a fixed generation, upper input sequence, scope, rule versions and configuration. Omitted filters cover the available history up to that boundary. A job has scoped staging authority only. It cannot assume live ownership, advance the live checkpoint or gate activation.
@@ -448,7 +449,24 @@ rules:
 3. Stage outcomes, including successful negative ones. Record progress and input identities independently of live processing. An interrupted job can reuse compatible staged work. A dry run reports proposed changes without applying them.
 4. Only a successfully finished job may apply results. Recheck the generation, rule authority, input versions and intervening live changes. Preserve newer or conflicting outcomes for reevaluation. Reconcile only successfully covered subjects. An interruption during application must not leave half the job visible.
 
-A rule version or configuration change makes prior reuse a decision about compatibility. It does not itself invalidate or retract every observation. The CLI supports deliberate reanalysis without rebuilding a contest. The default automatic versus operator-triggered policy per rule remains open.
+### Job protocol in M7.2
+
+All operations use the internal contest base. Job IDs follow the worker ID syntax and are unique within the contest. Only the API reads and writes PostgreSQL. Use the trusted internal listener for these operations.
+
+| Request | Behavior |
+|---|---|
+| `POST /recomputation-jobs` | Register `jobId`, the normalized rule assignments, `scope` and `dryRun` (default true). The current worker target must be active. Record the generation, its current head and the current owner session for each selected rule, including absent owners. Identical requests return the same boundary and staged subjects or the completed report. Changing the request under an existing ID returns HTTP 409. |
+| `GET /generations/{generationId}/event-feed?through={throughSequence}` | Read from zero up to the inclusive registered head, even if ingestion has advanced. The optional limit must lie between the activation boundary and the current head. The client requires contiguous positions, the exact final marker and EOF. |
+| `POST /recomputation-jobs/{jobId}/results` | Privately store batches of 1–100 final outcomes. Validate assignment, input bounds and scope against the pinned submissions. Keep one immutable outcome per rule and subject. Identical retries succeed. A changed result conflicts. |
+| `POST /recomputation-jobs/{jobId}/finish` | Supply the exact completed subjects, deferred subjects and registered upper sequence. Verify coverage, authority and intervening writes. Save a [report](../api/src/test/resources/contracts/v1/recompute-report.json) in the same transaction as any changes. Repeating the same finish returns that report. |
+
+The CLI uses the live rule engine and source comparison logic. It retains the latest explicit evaluation of each subject through the pinned head. Team, problem and half-open time filters select the subject submission by ID and contest time. Earlier attempts and other teams remain available as inputs. Contest transitions and contest-wide milestones reject filtered jobs. A source comparison reads privileged manifests and archives afresh unless that job already staged the subject. A missing archive defers the comparison. A rule that produces no evaluation leaves its prior observation alone.
+
+Registration and finish serialize with ownership changes and generation updates. A replaced generation fences unfinished work with HTTP 410. An owner change conflicts for the affected rule. A result written since registration by a live worker or another applied job conflicts for that subject, including a result with no candidates. Input checks cover changed submissions, both old and new positions of potential source predecessors, changes on the same first-solve problem, and any new input for contest-wide subjects. A metadata change conflicts across the job. Historical observations retain their original standings context.
+
+The API uses the ordinary commentary comparison for previews and application. A dry run allocates no commentary IDs, revisions or feed positions. A live application changes only covered, nonconflicting subjects, under the commentary journal lock. Both feeds and the job report commit together. Applied outcomes take precedence over late results and worker replay through the job's head in that generation. Newer live input remains eligible. Job state never advances a worker checkpoint or grants ownership.
+
+An interrupted job can resume with the same ID and effective configuration. A completed job is immutable, including a preview or a report with deferred work. Applying after a preview or retrying unresolved subjects requires a new job with its own boundary. A rule version or configuration change alone never retracts an observation. Automatic reanalysis on rule upgrades remains outside M7.2.
 
 ## Scoreboard
 

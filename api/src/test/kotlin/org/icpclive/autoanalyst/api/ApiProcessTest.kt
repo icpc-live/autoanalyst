@@ -20,6 +20,7 @@ import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.MappingAction
 import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.icpclive.autoanalyst.model.v1.NoteWrite
+import org.icpclive.autoanalyst.model.v1.RecomputeReport
 import org.icpclive.autoanalyst.model.v1.Result
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.ScoreboardWrite
@@ -1093,6 +1094,10 @@ class ApiProcessTest {
                         awaitCondition { status(internal, "/health/ready") == 200 }
                         assertEquals(first.copy(state = GenerationState.ACTIVE, throughSequence = 5), client.generation("practice", first.id))
                         assertEquals(WorkerFrame.SyncComplete(5, 4), client.eventFeed("practice", first.id, 4).toList().last())
+                        assertEquals(frames + WorkerFrame.SyncComplete(4), client.eventFeed("practice", first.id, through = 4).toList())
+                        for (bound in listOf(3L, 6L)) {
+                            assertEquals(400, assertFailsWith<ApiException> { client.eventFeed("practice", first.id, through = bound).toList() }.status)
+                        }
                         val history = client.submissionHistory("practice", "101")
                         assertEquals(listOf("WA", "AC"), history.map { (it.submission.result as Result.Icpc).verdict.shortName })
                         assertEquals(5, history.last().sequence)
@@ -1134,6 +1139,85 @@ class ApiProcessTest {
         java.nio.file.Files.write(directory.resolve("$id.zip"), sourceZip("main.cpp" to text.encodeToByteArray()))
     }
 
+    private fun runJob(yaml: String, expectedExit: Int = 0): RecomputeReport {
+        val file = directory.resolve("recomputation").createDirectories().resolve("job.yaml")
+        file.writeText(yaml)
+        val executable = Path.of(System.getProperty("katalyzer.home"), "bin", "katalyzer")
+        val builder = ProcessBuilder(executable.toString(), "recompute", "--config", file.toString())
+        builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
+        val output = directory.resolve("job.log")
+        val child = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start()
+        try {
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS), output.readText())
+            assertEquals(expectedExit, child.exitValue(), output.readText())
+            return Json.decodeFromString(output.readText().trim().lines().last())
+        } finally {
+            if (child.isAlive) child.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test
+    fun packagedRecomputeUsesEarlierContextAndLeavesWorkersAndLiveCheckpointsAlone() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nsources: {enabled: true}")
+        val feed = directory.resolve("contest.ndjson")
+        val lines = feed.readText().trim().lines().toMutableList()
+        lines[10] = lines[10].attach("101")
+        lines[14] = lines[14].attach("103")
+        feed.writeText(lines.joinToString("\n", postfix = "\n"))
+        archive("101", "a\nb\nc")
+        archive("103", "a\nB\nc")
+        val example = requireNotNull(javaClass.getResource("/small-fix.yaml")).readText()
+        runApi("serve") { process ->
+            awaitStartup(process)
+            assertEquals(404, status(external, "/api/v1/contests/practice/recomputation-jobs"))
+            AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+                runBlocking {
+                    withMain {
+                        awaitCondition { status(internal, "/health/ready") == 200 }
+                        awaitCondition { listOf("101", "103").all { client.submissionFiles("practice", it).status == SourceStatus.AVAILABLE } }
+                        val owner = client.workers("practice").sessions.single()
+                        val original = client.commentary("practice")
+                        val broadcast = BroadcastChecks(external, directory)
+                        val public = broadcast.replayedMessages()
+                        // The example starts at minute ten, after the WA at minute three.
+                        val preview = runJob(example)
+                        assertEquals(fixture("recompute-report"), Json.encodeToJsonElement(RecomputeReport.serializer(), preview))
+                        assertEquals(original, client.commentary("practice"))
+                        assertEquals(public, broadcast.replayedMessages())
+                        val apply = example.replace("review-fixes-01", "fixes-02").replace("dryRun: true", "dryRun: false")
+                        val expected = preview.copy(jobId = "fixes-02", dryRun = false)
+                        repeat(2) { assertEquals(expected, runJob(apply)) }
+                        val fix = client.commentary("practice").single { it.ruleId == "SmallFixAfterAccepted" }
+                        assertEquals("submission:103", fix.logicalKey)
+                        assertEquals(listOf(fix.content.message), broadcast.replayedMessages()[fix.id])
+                        assertEquals(listOf(fix), client.commentaryHistory("practice", fix.id))
+                        val same = client.workers("practice").sessions.single()
+                        assertEquals(owner.sessionId, same.sessionId)
+                        assertEquals(owner.progress, same.progress)
+                        val rerun = runJob(apply.replace("fixes-02", "again").replace("SmallFixAfterAccepted", "ProblemFirstSolved"))
+                        assertEquals(1, rerun.evaluated)
+                        assertTrue(rerun.changes.isEmpty())
+                        val combined = runJob(
+                            "configDirectory: ..\nrecomputation: {jobId: all-rules}\n" +
+                                "rules:\n" + listOf("main", "sources").joinToString("") {
+                                    requireNotNull(javaClass.getResource("/$it.yaml")).readText().substringAfter("rules:\n").trimEnd() + "\n"
+                                },
+                        )
+                        assertTrue(combined.dryRun)
+                        assertTrue(combined.evaluated > original.size)
+                        assertTrue(combined.changes.isEmpty(), combined.toString())
+                        assertEquals(original + fix, client.commentary("practice"))
+                    }
+                }
+            }
+            process.destroy()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+        }
+    }
+
     @Test
     fun optionalSourceWorkerRecoversAGapAndReusesBothKindsOfResult() {
         val (internal, external) = ports()
@@ -1172,6 +1256,12 @@ class ApiProcessTest {
                         }
                         withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
                         assertEquals(SourceStatus.FAILED, client.submissionFiles("practice", "103").status)
+                        assertEquals("submission:104", fixes().single().logicalKey)
+                        val example = requireNotNull(javaClass.getResource("/small-fix.yaml")).readText()
+                        val deferred = runJob(example, expectedExit = 3)
+                        assertEquals("submission:103", deferred.deferred.single().subject)
+                        assertTrue(deferred.changes.isEmpty())
+                        assertEquals(2, deferred.evaluated)
                         assertEquals("submission:104", fixes().single().logicalKey)
                     }
                     awaitCondition { progress() == null }

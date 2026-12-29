@@ -1,0 +1,12 @@
+# Resolved relative to this file. It contains common.yaml.
+configDirectory: ..
+recomputation:
+  jobId: review-fixes-01
+  from: "0:10:00"
+  to: "0:15:00"
+  teams: ["1"]
+  problems: ["bridges"]
+  dryRun: true
+rules:
+  - type: SmallFixAfterAccepted
+    version: v1

@@ -127,6 +127,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contests/{contestId}/recomputation-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register or resume a finite job at a fixed input position */
+        post: operations["registerRecomputation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/recomputation-jobs/{jobId}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stage up to 100 final subject outcomes privately */
+        post: operations["stageRecomputation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/recomputation-jobs/{jobId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check coverage and conflicts, then preview or apply atomically */
+        post: operations["finishRecomputation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/contests/{contestId}/analysis-feed": {
         parameters: {
             query?: never;
@@ -725,6 +776,79 @@ export interface components {
             sessionId: string;
             outcome: components["schemas"]["AnalysisOutcome"];
         };
+        /** RecomputeScope */
+        RecomputeScope: {
+            fromMs?: number;
+            toMs?: number | null;
+            teams?: string[];
+            problems?: string[];
+        };
+        /** RecomputeRequest */
+        RecomputeRequest: {
+            jobId: string;
+            rules: components["schemas"]["RuleAssignment"][];
+            scope?: components["schemas"]["RecomputeScope"];
+            dryRun?: boolean;
+        };
+        /** RecomputeSubject */
+        RecomputeSubject: {
+            ruleId: string;
+            subject: string;
+        };
+        /** CommentaryContent */
+        CommentaryContent: {
+            message: string;
+            analystMessage: string;
+            contestTimeMs: number;
+            teamIds: string[];
+            problemIds: string[];
+            submissionIds: string[];
+            /** @enum {string} */
+            priority: "LOW" | "NORMAL" | "BREAKING";
+            tags: string[];
+            retracted?: boolean;
+        };
+        /** RecomputeChange */
+        RecomputeChange: {
+            ruleId: string;
+            logicalKey: string;
+            /** @enum {string} */
+            action: "CREATE" | "UPDATE" | "RETRACT" | "RESTORE" | "CONFIRM";
+            proposed: components["schemas"]["CommentaryContent"];
+            previous?: components["schemas"]["CommentaryContent"] | null;
+        };
+        /** RecomputeReport */
+        RecomputeReport: {
+            jobId: string;
+            generationId: number;
+            throughSequence: number;
+            dryRun: boolean;
+            evaluated: number;
+            changes: components["schemas"]["RecomputeChange"][];
+            conflicts: components["schemas"]["RecomputeSubject"][];
+            deferred: components["schemas"]["RecomputeSubject"][];
+        };
+        /** RecomputeJob */
+        RecomputeJob: {
+            generationId: number;
+            throughSequence: number;
+            staged: components["schemas"]["RecomputeSubject"][];
+            report?: components["schemas"]["RecomputeReport"] | null;
+        };
+        /** RecomputeBatch */
+        RecomputeBatch: {
+            outcomes: components["schemas"]["AnalysisOutcome"][];
+        };
+        /** RecomputeReceipt */
+        RecomputeReceipt: {
+            count: number;
+        };
+        /** RecomputeFinish */
+        RecomputeFinish: {
+            throughSequence: number;
+            subjects: components["schemas"]["RecomputeSubject"][];
+            deferred?: components["schemas"]["RecomputeSubject"][];
+        };
         /** AnalysisFrame.Activated */
         "AnalysisFrame.Activated": {
             /**
@@ -785,19 +909,6 @@ export interface components {
             type: "submission-removed";
             sequence: number;
             submissionId: string;
-        };
-        /** CommentaryContent */
-        CommentaryContent: {
-            message: string;
-            analystMessage: string;
-            contestTimeMs: number;
-            teamIds: string[];
-            problemIds: string[];
-            submissionIds: string[];
-            /** @enum {string} */
-            priority: "LOW" | "NORMAL" | "BREAKING";
-            tags: string[];
-            retracted?: boolean;
         };
         /** Commentary */
         Commentary: {
@@ -1403,6 +1514,8 @@ export interface operations {
             query?: {
                 /** @description Last applied sequence, default 0 */
                 after?: number;
+                /** @description Inclusive replay limit between the activation boundary and the current head */
+                through?: number;
             };
             header?: never;
             path: {
@@ -1620,7 +1733,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest or generation */
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1693,7 +1806,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest or generation */
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1765,7 +1878,222 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest or generation */
+            /** @description Unknown contest, generation or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting ownership, session, outcome or incomplete work */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Generation unavailable */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Source synchronization in progress */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    registerRecomputation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecomputeRequest"];
+            };
+        };
+        responses: {
+            /** @description Register or resume a finite job at a fixed input position */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecomputeJob"];
+                };
+            };
+            /** @description Invalid worker request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest, generation or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting ownership, session, outcome or incomplete work */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Generation unavailable */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Source synchronization in progress */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    stageRecomputation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecomputeBatch"];
+            };
+        };
+        responses: {
+            /** @description Stage up to 100 final subject outcomes privately */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecomputeReceipt"];
+                };
+            };
+            /** @description Invalid worker request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest, generation or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting ownership, session, outcome or incomplete work */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Generation unavailable */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Source synchronization in progress */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    finishRecomputation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecomputeFinish"];
+            };
+        };
+        responses: {
+            /** @description Check coverage and conflicts, then preview or apply atomically */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecomputeReport"];
+                };
+            };
+            /** @description Invalid worker request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3082,7 +3410,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest */
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3136,7 +3464,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest */
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3199,7 +3527,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Unknown contest */
+            /** @description Unknown contest, generation or job */
             404: {
                 headers: {
                     [name: string]: unknown;

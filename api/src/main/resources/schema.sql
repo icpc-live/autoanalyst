@@ -82,8 +82,13 @@ CREATE TABLE public.scoreboard (
     FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session
 );
 
+-- Allocate comparison positions under the generation lock. A job acquires
+-- it exclusively at registration and finish, live writers take a shared lock.
+CREATE SEQUENCE public.analysis_order;
+
 -- Output identity is independent of the delivery session. Preserve the first writer.
 CREATE TABLE public.analysis_result (
+    written_order bigint NOT NULL DEFAULT nextval('public.analysis_order'),
     contest_id text NOT NULL,
     generation_id bigint NOT NULL,
     sequence bigint NOT NULL,
@@ -97,6 +102,33 @@ CREATE TABLE public.analysis_result (
     FOREIGN KEY (contest_id, generation_id, sequence) REFERENCES public.generation_event,
     FOREIGN KEY (contest_id, session_id) REFERENCES public.worker_session
 );
+
+CREATE TABLE public.recomputation_job (
+    contest_id text NOT NULL,
+    job_id text NOT NULL,
+    generation_id bigint NOT NULL,
+    through_sequence bigint NOT NULL,
+    request jsonb NOT NULL,
+    owners jsonb NOT NULL,
+    started_order bigint NOT NULL DEFAULT nextval('public.analysis_order'),
+    finished_order bigint,
+    finish jsonb,
+    report jsonb,
+    PRIMARY KEY (contest_id, job_id),
+    FOREIGN KEY (contest_id, generation_id, through_sequence) REFERENCES public.generation_event
+);
+
+CREATE TABLE public.recomputation_result (
+    contest_id text NOT NULL,
+    job_id text NOT NULL,
+    rule_id text NOT NULL,
+    subject text NOT NULL,
+    outcome jsonb NOT NULL,
+    applied boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (contest_id, job_id, rule_id, subject),
+    FOREIGN KEY (contest_id, job_id) REFERENCES public.recomputation_job
+);
+CREATE INDEX applied_recomputation ON public.recomputation_result (contest_id, rule_id, subject) WHERE applied;
 
 -- PostgreSQL merges adjacent ranges. A fully caught-up worker needs just one range.
 CREATE TABLE public.worker_progress (
