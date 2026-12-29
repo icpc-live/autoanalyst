@@ -1,6 +1,7 @@
 package org.icpclive.autoanalyst.api
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -12,6 +13,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.staticFiles
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.response.header
 import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -70,7 +72,10 @@ internal fun serve(config: Configuration, database: Database, store: GenerationS
                 val pages = listOf("files", "status", "scoreboard", "commentary", "timeline", "activity", "teams", "problems", "submissions")
                 val details = listOf("teams", "problems", "submissions", "commentary").map { "$it/{id}" }
                 for (path in listOf(root, "$root/") + (pages + details).map { "$root/$it" }) {
-                    get(path) { call.respondFile(directory.resolve("index.html")) }
+                    get(path) {
+                        call.response.header(HttpHeaders.CacheControl, "no-cache")
+                        call.respondFile(directory.resolve("index.html"))
+                    }
                 }
             }
             get("/health/live") {

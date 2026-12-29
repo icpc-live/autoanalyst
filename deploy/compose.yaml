@@ -1,0 +1,89 @@
+# Copy once into the site directory. Set COMPOSE_PROJECT_NAME in the site's .env.
+x-runtime: &runtime
+  image: autoanalyst-runtime:21
+  pull_policy: never
+  user: "${AA_UID:?set AA_UID}:${AA_GID:?set AA_GID}"
+  init: true
+  stop_grace_period: 45s
+  restart: "no"
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+x-worker: &worker
+  <<: *runtime
+  depends_on:
+    api: {condition: service_started}
+  entrypoint: ["/app/current/bin/katalyzer"]
+
+services:
+  postgres:
+    image: postgres:18
+    pull_policy: never
+    profiles: ["database"]
+    environment:
+      POSTGRES_USER: autoanalyst
+      POSTGRES_DB: autoanalyst
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets: [postgres-password]
+    volumes:
+      - ./postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autoanalyst -d autoanalyst"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 60s
+
+  api:
+    <<: *runtime
+    entrypoint: ["/app/current/bin/api"]
+    command: ["serve", "--config", "/config"]
+    ports:
+      - "127.0.0.1:8100:8100"
+      - "127.0.0.1:8099:8099"
+    secrets: [postgres-password]
+    volumes:
+      - ./applications/api:/app:ro
+      - ./config:/config:ro
+      - ./web:/web:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8100/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  main:
+    <<: *worker
+    command: ["serve", "--config", "/config", "--worker", "main"]
+    volumes:
+      - ./applications/main:/app:ro
+      - ./config/common.yaml:/config/common.yaml:ro
+      - ./config/workers:/config/workers:ro
+
+  sources:
+    <<: *worker
+    profiles: ["sources"]
+    command: ["serve", "--config", "/config", "--worker", "sources"]
+    volumes:
+      - ./applications/sources:/app:ro
+      - ./config/common.yaml:/config/common.yaml:ro
+      - ./config/workers:/config/workers:ro
+
+  code-analyzer:
+    <<: *runtime
+    profiles: ["analyzer"]
+    depends_on:
+      api: {condition: service_started}
+    entrypoint: ["/app/current/bin/code-analyzer"]
+    command: ["serve", "--config", "/config"]
+    volumes:
+      - ./applications/code-analyzer:/app:ro
+      - ./config/common.yaml:/config/common.yaml:ro
+      - ./config/code-analyzer:/config/code-analyzer:ro
+      - ./history:/var/lib/autoanalyst
+      - ./incoming:/var/lib/autoanalyst/incoming:ro
+
+secrets:
+  postgres-password:
+    file: ./secrets/postgres-password

@@ -34,6 +34,24 @@ tasks.check {
     dependsOn(lint)
 }
 
+val releaseComponents = listOf("api", "katalyzer", "code-analyzer", "icat")
+for (name in releaseComponents + "bundle") {
+    val parts = if (name == "bundle") releaseComponents else listOf(name)
+    val suffix = name.split("-").joinToString("") { it.replaceFirstChar(Char::uppercase) }
+    tasks.register<Exec>("release$suffix") {
+        group = "distribution"
+        description = "Package $name with verified Git revisions and deployment tools."
+        dependsOn(parts.map { ":$it:distZip" })
+        val config = providers.gradleProperty("contestConfig")
+        val live = providers.gradleProperty("liveV3Path")
+        doFirst {
+            require(config.isPresent) { "Supply -PcontestConfig=/path/to/committed/config" }
+            commandLine("python3", "-B", "deploy/package.py", name, file(config.get()))
+            if (live.isPresent) args(file(live.get()))
+        }
+    }
+}
+
 subprojects {
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         extensions.configure<KotlinJvmProjectExtension> {

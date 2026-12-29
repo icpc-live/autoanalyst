@@ -712,6 +712,8 @@ Give each rehearsal and contest its own Compose project and host directory. Sepa
 
 ### Packaging and delivery
 
+The [release guide](../deploy/OPERATIONS.md) describes the `releaseBundle` and component tasks. An installer on the host verifies `SHA256SUMS` and the configuration checkout against `release.json`. Versioned service directories contain the component hash and input revisions. The `main` and `sources` services each have their own directory and symlinks even when they share a Katalyzer archive. Ktor sends `Cache-Control: no-cache` on iCAT navigation responses so returning tabs revalidate the entry point.
+
 Gradle provisions pinned Node.js for the npm build with a committed lockfile. Backend-only tests need no frontend build. Frontend developers can run Vite with an API proxy. In production Ktor serves an external static directory under `/icat/` on the internal listener. Return the SPA entry point for frontend navigation only. Missing assets and unknown API routes retain their errors. Contest data comes from runtime API calls. No Node.js runtime or separate web server is required.
 
 CI and local builds use the same tasks for individual archives and a complete bundle. Ship runtime images separately for offline installation. Include deployment tooling, example configuration, checksums and a manifest. Record full Git revisions of the application, live-v3 and applied contest configuration. Use release tags for official releases. Preserve deployed commits with Git references. Prepare and verify an offline build environment before a contest.

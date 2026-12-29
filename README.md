@@ -11,6 +11,7 @@ The AutoAnalyst API ingests a contest through live-v3, stores its history in Pos
 - [Design](docs/autoanalyst-api-design.md) covers the component contracts, replay and recovery guarantees.
 - [Implementation plan](docs/implementation-plan.md) tracks milestones, verification steps and planned build commands.
 - [Repository guide](AGENTS.md) describes the development workflow.
+- [Release and deployment guide](deploy/OPERATIONS.md) covers offline installation, individual updates and rollback with Compose or native processes.
 - [Recovery runbook](docs/generation-recovery.md) covers a runaway rule or oversized generation.
 
 ## iCAT
@@ -22,6 +23,8 @@ Use `/icat/contests/practice/` for the live workspace. Choose a preset, drag tab
 For development, use `./gradlew :icat:npmInstall` and `sh icat/node.sh run dev`. Open the same path on the Vite port. Set `ICAT_API` to change the proxy target from `http://127.0.0.1:8100`. The build downloads checksum-pinned Node 22.22.0 with npm 10.9.4 on macOS or Linux. `./gradlew generateApiTypes` exports OpenAPI from a disposable API process and replaces `icat/src/generated.d.ts`. Review and commit this file. `./gradlew :icat:checkApiTypes` compares without writing. Backend tasks such as `:api:test` need no Node installation.
 
 ## Build
+
+The release rehearsal in `e2eTest` needs Git and Python 3.9+ on a POSIX host. It uses disposable repositories, PostgreSQL and native distributions. Docker is optional for development. From a clean commit, run `./gradlew -PcontestConfig=/path/to/config releaseBundle` to build `build/releases/autoanalyst-bundle.zip` for a separately committed configuration.
 
 Set `JAVA_HOME` to a JDK 21 installation and run the wrapper from the repository root.
 

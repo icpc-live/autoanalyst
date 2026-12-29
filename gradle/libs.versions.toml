@@ -1,6 +1,7 @@
 [versions]
 kotlin = "2.5.0"
 live = "4db3b0c158"
+liveRevision = "4db3b0c158615927499b23172a3906bbbe507d16"
 junit = "6.1.3"
 ktor = "3.6.3"
 hoplite = "3.0.11"

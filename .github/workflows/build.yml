@@ -28,6 +28,21 @@ jobs:
       - name: Check style, run tests and assemble distributions
         run: ./gradlew --no-daemon --warning-mode=fail build
 
+      - name: Package and verify the practice release
+        run: |
+          site="$RUNNER_TEMP/practice"
+          mkdir -p "$site"
+          cp -R examples/config "$site/config"
+          cp deploy/config/*.yaml "$site/config/"
+          cp tests/e2e/contest.ndjson "$site/config/cds/"
+          git -C "$site/config" init -q
+          git -C "$site/config" add .
+          git -C "$site/config" -c user.name=CI -c user.email=ci@example.org commit -qm Practice
+          ./gradlew --no-daemon --warning-mode=fail -PcontestConfig="$site/config" releaseBundle
+          unzip -q build/releases/autoanalyst-bundle.zip -d "$site/release"
+          python3 "$site/release/deploy.py" verify --root "$site"
+          AA_UID=1000 AA_GID=1000 docker compose -f "$site/release/compose.yaml" --profile '*' config --quiet
+
       - name: Retain test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -18,7 +18,14 @@ frontend.configure {
     outputs.dir("build/dist")
 }
 
-tasks.assemble { dependsOn(frontend) }
+val distZip = tasks.register<Zip>("distZip") {
+    dependsOn(frontend)
+    archiveFileName.set("icat.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    into("icat") { from(layout.buildDirectory.dir("dist")) }
+}
+
+tasks.assemble { dependsOn(distZip) }
 
 val lint = npmTask("lint", "lint")
 val test = npmTask("test", "test")

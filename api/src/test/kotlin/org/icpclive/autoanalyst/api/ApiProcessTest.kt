@@ -712,11 +712,34 @@ class ApiProcessTest {
         }
     }
 
+    @Test
+    @Tag("browser")
+    fun releaseUpdateAndRollback() {
+        val (internal, external) = ports()
+        val db = TestDatabase(empty = true)
+        val runner = ProcessBuilder(
+            "python3",
+            "-B",
+            "tests/release/rehearse.py",
+            directory.toString(),
+            internal.toString(),
+            external.toString(),
+            db.port.toString(),
+            db.name,
+        ).directory(Path.of(System.getProperty("release.root")).toFile())
+        runner.environment()["JAVA_HOME"] = System.getProperty("java.home")
+        runScenario(runner, "release")
+    }
+
     private fun browser(frontend: Path, internal: Int, external: Int, scenario: String) {
         val runner = ProcessBuilder("sh", "node.sh", "run", "browser", "--", "$scenario.spec.ts", "--output=build/playwright/$scenario").directory(frontend.toFile())
         runner.environment()["ICAT_API"] = "http://127.0.0.1:$internal"
         runner.environment()["BROADCAST_API"] = "http://127.0.0.1:$external/api/contests/contest"
-        val report = directory.resolve("browser.log")
+        runScenario(runner, scenario)
+    }
+
+    private fun runScenario(runner: ProcessBuilder, scenario: String) {
+        val report = directory.resolve("$scenario.log")
         val test = runner.redirectErrorStream(true).redirectOutput(report.toFile()).start()
         try {
             assertTrue(test.waitFor(120, TimeUnit.SECONDS), report.readText())

@@ -95,6 +95,15 @@ val e2eTest = tasks.register<Test>("e2eTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("browser") }
+    systemProperty("release.root", rootDir)
+    for (part in listOf("api", "katalyzer", "code-analyzer", "icat")) {
+        dependsOn(":$part:distZip")
+        inputs.file(rootProject.file("$part/build/distributions/$part.zip"))
+    }
+    for (path in listOf("deploy", "tests/release", "examples/config")) {
+        inputs.dir(rootProject.file(path))
+    }
+    inputs.file(rootProject.file("gradle/libs.versions.toml"))
     dependsOn(tasks.installDist, ":katalyzer:installDist", ":icat:bundle", ":icat:installBrowser")
     val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
     dependsOn(":code-analyzer:installDist")

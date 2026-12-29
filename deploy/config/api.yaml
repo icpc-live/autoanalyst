@@ -1,0 +1,13 @@
+internal: {host: 0.0.0.0, port: 8100}
+external: {host: 0.0.0.0, port: 8099}
+shutdownGracePeriod: 30s
+requiredWorkers: [main]
+icatDirectory: /web
+database:
+  host: postgres
+  port: 5432
+  name: autoanalyst
+  user: autoanalyst
+  passwordFile: /run/secrets/postgres-password
+ingestion:
+  settingsFile: cds/settings.json

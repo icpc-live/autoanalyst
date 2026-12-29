@@ -160,7 +160,10 @@ M5.3 separates read-only views, note editing and seeded activity.
 
 **M7.2 verification.** The [packaged CLI](../README.md#recompute-historical-commentary) used a minute-three WA before a minute-ten lower bound, previewed all eight rules and reported missing sources. Repeated application preserved worker ownership, checkpoints and commentary identities. PostgreSQL tests covered restart after partial staging, overlapping jobs, new inputs, ownership transfer, generation replacement, a scoped negative after a rule upgrade and rollback of both feeds after an injected failure. The PCMS test replayed through sequence 4 after sequence 5 became visible. JDK 21 `./gradlew --offline --warning-mode=fail clean build` passed with 55 JVM unit tests, 63 integration tests, 2 Chromium scenarios, OpenAPI export and 8 frontend tests. The first run timed out in the activity browser scenario. It passed unchanged in the clean rerun and a focused repeat. A worker replacement timing outlier also did not recur. The optional live-v3 composite check was skipped because the adapter and pin were unchanged.
 
-- [ ] **M7.3** Package distributions, static assets, manifests, checksums and Compose examples. Verify committed application, configuration and live-v3 revisions. Exercise offline installation, a single-worker update, an iCAT update with an open tab and a compatible rollback.
+- [x] **M7.3** Package distributions, static assets, manifests, checksums and Compose examples. Verify committed application, configuration and live-v3 revisions. Exercise offline installation, a single-worker update, an iCAT update with an open tab and a compatible rollback.
+
+**M7.3 verification.** JDK 21 `./gradlew --offline --warning-mode=fail clean build` passed with 55 JVM unit tests, 63 integration tests, 3 Chromium scenarios, the OpenAPI export and 8 frontend tests. The [release rehearsal](../tests/release/rehearse.py) packaged the distributions from disposable committed fixtures and rejected dirty inputs, a corrupt ZIP and a mismatched configuration. It installed offline with native processes and fresh PostgreSQL. A second fixture changed the worker launcher and iCAT entry chunk. Updating and rolling back main preserved the generation, source worker session and broadcast commentary. Chromium retained an open draft and both versions' assets across the iCAT switch and rollback. Compose v2.39.4 validated the core and optional profiles. No Docker daemon was available for image transfer or container startup. The optional composite build was skipped because no live-v3 checkout was available. Its Git checks used a fixture.
+
 - [ ] **M7.4** Finish operator diagnostics, restart policies and shutdown handling. Rehearse a contest-only Flyway change on disposable databases and compare the upgraded schema with a fresh installation. Adapt the [recovery runbook](generation-recovery.md) to the actual schema and practice recovery from a runaway rule.
 - [ ] **M7.5** Run a single-host rehearsal from the packaged bundle with a real browser, local upstream, backup collector and broadcast consumer. Record revisions, commands, outcomes and known gaps. Review readiness before opening the first v3 PR.
 
@@ -180,6 +183,7 @@ The [push workflow](../.github/workflows/build.yml) runs the working checks on e
 | `./gradlew generateApiTypes` | Regenerate committed iCAT types from OpenAPI |
 | `./gradlew check` | Run lint, unit, integration, end-to-end and generated-type freshness checks |
 | `./gradlew build` | Run checks and assemble distributions |
+| `./gradlew -PcontestConfig=/path/to/config releaseBundle` | Package the [offline release](../deploy/OPERATIONS.md) from clean committed inputs |
 
 Use `./gradlew build` in CI and targeted tasks locally. Keep backend-only iteration available through module tasks. Require explicit review of changed contract fixtures. Never let generation silently overwrite a stale checked-in file and pass CI.
 
