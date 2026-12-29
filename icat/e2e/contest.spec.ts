@@ -3,6 +3,7 @@ import batch from "../../api/src/test/resources/contracts/v1/edit-batch.json" wi
 const root = "/icat/contests/practice/";
 const internal = "/api/v1/contests/practice";
 const broadcast = process.env.BROADCAST_API!;
+const rehearsal = process.env.AA_CONTEST_REHEARSAL === "1";
 
 async function stream() {
   const response = await fetch(broadcast + "/event-feed", {
@@ -65,7 +66,9 @@ test("analysts follow one contest through standings, edits, commentary and corre
   await expect(heading).toHaveText("Contest status");
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await expect(page.getByText("Connected", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Committed 5 of 5 · Lag 0/)).toBeVisible();
+  await expect(page.getByText(/Committed 5 of 5 · Lag 0/)).toHaveCount(
+    rehearsal ? 2 : 1,
+  );
   await expect(page.getByText(/Revision \d+ · Through 5 of 5/)).toBeVisible();
   await navigate("Scoreboard");
   const rows = page.locator("tbody tr");
@@ -103,12 +106,14 @@ test("analysts follow one contest through standings, edits, commentary and corre
   await navigate("Timeline");
   await page.getByLabel("Team", { exact: true }).selectOption("2");
   await page.getByLabel("Problem", { exact: true }).selectOption("bridges");
-  for (let i = 0; i < 2; i++)
-    expect(
-      (
-        await request.put(internal + "/edit-batches/replay", { data: batch })
-      ).ok(),
-    ).toBeTruthy();
+  // In the release rehearsal the running collector supplies A.cpp from Git.
+  if (!rehearsal)
+    for (let i = 0; i < 2; i++)
+      expect(
+        (
+          await request.put(internal + "/edit-batches/replay", { data: batch })
+        ).ok(),
+      ).toBeTruthy();
   await expect(page.getByText("A.cpp")).toHaveCount(1);
   await navigate("Workspace");
   await expect(page.getByRole("region")).toHaveCount(4);
@@ -126,7 +131,13 @@ test("analysts follow one contest through standings, edits, commentary and corre
   const feed = await stream();
   try {
     const initial: { message: string; submission_ids: string[] }[] = [];
-    for (let i = 0; i < 8; i++) initial.push(await feed.next());
+    for (let i = 0; i < (rehearsal ? 9 : 8); i++)
+      initial.push(await feed.next());
+    if (rehearsal)
+      expect(
+        initial.find((i) => i.message.includes("very short change"))
+          ?.submission_ids,
+      ).toContain("103");
     expect(initial.map((i) => i.message)).toEqual(
       expect.arrayContaining([
         "Contest has started",

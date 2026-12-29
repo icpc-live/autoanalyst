@@ -185,6 +185,7 @@ The [push workflow](../.github/workflows/build.yml) runs the working checks on e
 | `./gradlew test` | Kotlin unit tests and frontend Vitest / React Testing Library tests |
 | `./gradlew integrationTest` | Database, HTTP, adapter and protocol tests |
 | `./gradlew e2eTest` | Packaged API, Katalyzer and Chromium on the reference contest |
+| `./gradlew :api:contestRehearsal` | Exercise a clean committed release on one host with a local CLICS server, Chromium, both workers, Code Analyzer and a broadcast reader |
 | `./gradlew generateApiTypes` | Regenerate committed iCAT types from OpenAPI |
 | `./gradlew check` | Run lint, unit, integration, end-to-end and generated-type freshness checks |
 | `./gradlew build` | Run checks and assemble distributions |

@@ -80,7 +80,7 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform {
         includeTags("integration")
-        excludeTags("spec", "browser")
+        excludeTags("spec", "browser", "rehearsal")
     }
     dependsOn(tasks.installDist, ":katalyzer:installDist")
     val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
@@ -125,6 +125,20 @@ val e2eTest = tasks.register<Test>("e2eTest") {
 
 tasks.check {
     dependsOn(integrationTest, e2eTest)
+}
+
+// Deliberately separate from check. Packaging needs committed inputs and the
+// rehearsal starts every application, crashes a worker and rebuilds the contest.
+tasks.register<Test>("contestRehearsal") {
+    group = "verification"
+    description = "Rehearse the committed release on one host with local CLICS, PostgreSQL, Git and Chromium."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("rehearsal") }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+    systemProperty("release.root", rootDir)
+    dependsOn(":api:distZip", ":katalyzer:distZip", ":code-analyzer:distZip", ":icat:distZip", ":icat:installBrowser")
 }
 
 tasks.register<Test>("exportOpenApi") {

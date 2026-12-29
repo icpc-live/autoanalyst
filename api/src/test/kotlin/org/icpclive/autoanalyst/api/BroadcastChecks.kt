@@ -75,6 +75,10 @@ internal class BroadcastChecks(port: Int, private val directory: Path) {
         )
     }
 
+    fun replay(after: String? = null): List<JsonObject> = stream(after?.let { "?since_token=$it" }.orEmpty()).use { reader ->
+        reader.lineSequence().takeWhile { it.isNotBlank() }.map(::parseEvent).toList()
+    }
+
     suspend fun verifyLive(client: AutoAnalystClient) {
         for (query in listOf("", "unknown", "%00", "1", "x&since_token=y")) {
             val response = connection("/event-feed?since_token=$query")
