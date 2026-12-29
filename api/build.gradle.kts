@@ -64,6 +64,7 @@ tasks.processTestResources {
     from(rootProject.file("examples/config/cds/advanced.json"))
     from(rootProject.file("examples/config/cds/settings.json"))
     from(rootProject.file("examples/config/workers/main.yaml"))
+    from(rootProject.file("examples/config/workers/sources.yaml"))
 }
 
 tasks.test {

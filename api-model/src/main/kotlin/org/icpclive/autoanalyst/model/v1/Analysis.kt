@@ -25,7 +25,19 @@ data class AnalysisOutcome(
     val subject: String,
     val dependencies: List<Long>,
     val candidates: List<AnalysisCandidate>,
+    // A snapshot result is final for this subject at the specified feed head.
+    val evaluatedThrough: Long? = null,
+    val inputKey: String? = null,
 )
+
+@Serializable
+data class AnalysisHistoryRequest(val sessionId: String, val rule: RuleAssignment)
+
+@Serializable
+data class ReusableResult(val subject: String, val inputKey: String, val candidates: List<AnalysisCandidate>)
+
+@Serializable
+data class AnalysisHistory(val receipts: List<ResultRef>, val reusable: List<ReusableResult>)
 
 @Serializable
 data class AnalysisWrite(val workerId: String, val sessionId: String, val outcome: AnalysisOutcome)

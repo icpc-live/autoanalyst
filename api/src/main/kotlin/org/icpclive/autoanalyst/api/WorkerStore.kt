@@ -1,6 +1,7 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.WorkerDirectory
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
@@ -98,6 +99,14 @@ internal class WorkerStore(private val database: Database, private val contestId
         ).bind("contest", contestId).bind("session", UUID.randomUUID().toString())
             .bind("worker", request.workerId).bind("registration", Json.encodeToString(request))
             .map { row, _ -> row.session() }.one()
+        // An optional owner can release after writing a final snapshot but
+        // before activation. Its successor may have no unfinished ranges.
+        if (registered.rules.isNotEmpty()) {
+            val target = handle.workerTarget(contestId)
+            if (target?.state == GenerationState.ACTIVE) {
+                Reconciliation(handle, contestId, target).boundary(emptyList(), partial = registered.rules)
+            }
+        }
         AnalysisJournal(handle, contestId).workersChanged()
         registered
     }

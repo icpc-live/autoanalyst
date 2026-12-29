@@ -34,6 +34,7 @@ private class Settings(private val path: String, private val values: Map<String,
 }
 
 private val factories = mapOf<String, (Settings) -> Rule>(
+    "SmallFixAfterAccepted" to { SmallFixAfterAccepted },
     "ContestStatusTransitions" to { ContestStatusTransitions },
     "AllProblemsSolved" to { Milestone.PROBLEMS },
     "AllTeamsSolvedOneProblem" to { Milestone.TEAMS },
@@ -73,6 +74,9 @@ internal fun loadConfiguration(directory: Path, id: String, replace: String?): C
     val file = root.resolve("workers").resolve("$id.yaml")
     val worker = readYaml<WorkerConfig>(file)
     val rules = worker.rules.mapIndexed { index, rule -> rule.configure("$file: rules[$index]") }
+    if (rules.any { it.rule == SmallFixAfterAccepted } && (worker.scoreboard || rules.size != 1)) {
+        throw ConfigError("$file: run SmallFixAfterAccepted in a separate worker with scoreboard: false")
+    }
     val registration = WorkerRegistration(id, UUID.randomUUID().toString(), worker.scoreboard, rules.map { it.assignment }, replace)
     if (!registration.valid()) throw ConfigError("$file: check duplicate rule types, versions and replacement session ID")
     if (worker.scoreboardMinInterval !in Duration.ZERO..Duration.ofMillis(Long.MAX_VALUE)) {

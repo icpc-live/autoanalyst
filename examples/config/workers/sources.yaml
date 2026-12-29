@@ -1,0 +1,5 @@
+# Optional. Enable collection in api.yaml and leave this worker out of requiredWorkers.
+scoreboard: false
+rules:
+  - type: SmallFixAfterAccepted
+    version: v1

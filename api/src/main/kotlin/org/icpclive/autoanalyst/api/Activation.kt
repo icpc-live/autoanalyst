@@ -62,7 +62,11 @@ internal class Activation(
         // in-flight note commits before we take the commentary journal lock.
         val replaced = handle.execute("UPDATE generation SET state = 'retired' WHERE contest_id = ? AND state = 'active'", contest)
         handle.execute("INSERT INTO commentary_stream(contest_id) VALUES (?) ON CONFLICT DO NOTHING", contest)
-        Reconciliation(handle, contest, generation).boundary(completed.flatMap { it.rules }, replacement = replaced == 1)
+        Reconciliation(handle, contest, generation).boundary(
+            completed.flatMap { it.rules },
+            replacement = replaced == 1,
+            partial = owners.map { it.first }.filterNot { it in completed }.flatMap { it.rules },
+        )
 
         // through_sequence advances to the ingested head in this same commit.
         val active = handle.createQuery("UPDATE generation SET state = 'active' WHERE contest_id = :contest AND id = :id RETURNING *")

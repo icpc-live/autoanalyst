@@ -15,10 +15,12 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
 
     // Collapse the entire prefix before creating any visible identities. A
     // lagging worker can finish after activation, even after newer live results.
-    fun boundary(rules: List<RuleAssignment>, replacement: Boolean = false) {
-        if (rules.isEmpty() && !replacement) return
+    fun boundary(rules: List<RuleAssignment>, replacement: Boolean = false, partial: List<RuleAssignment> = emptyList()) {
+        if (rules.isEmpty() && partial.isEmpty() && !replacement) return
         journal.lock()
-        val final = rules.flatMap { rule ->
+        // A source worker can finish one subject at the sealed head while
+        // another subject still lacks files. Only final snapshots qualify.
+        val final = (rules + partial).flatMap { rule ->
             handle.createQuery(
                 """
                 SELECT outcome FROM (
@@ -27,9 +29,11 @@ internal class Reconciliation(private val handle: Handle, private val contest: S
                     AND rule_version = :version AND config_hash = :hash
                     ORDER BY subject, sequence DESC
                 ) latest WHERE sequence <= :boundary
+                    AND (NOT :snapshotsOnly OR (outcome->>'evaluatedThrough')::bigint = :boundary)
                 """.trimIndent(),
             ).bind("contest", contest).bind("id", generation.id).bind("rule", rule.ruleId)
                 .bind("version", rule.version).bind("hash", rule.configHash).bind("boundary", generation.boundarySequence)
+                .bind("snapshotsOnly", rule in partial)
                 .map { row, _ -> Json.decodeFromString<AnalysisOutcome>(row.getString(1)) }.list()
         }
         final.sortedWith(compareBy(AnalysisOutcome::sequence, { it.rule.ruleId }, AnalysisOutcome::subject)).forEach(::apply)

@@ -304,11 +304,12 @@ For example, if sequences 103 and 104 finish before 100–102, their results may
 
 ### Durable completion in M2.3
 
-The internal API accepts two independent operations. Each verifies the current session and its responsibilities under a database lock and checks the staged or active generation and input bounds in the same transaction.
+The following internal operations verify the current session and its responsibilities under a database lock and check the worker target generation in the same transaction.
 
 | Request | Meaning |
 |---|---|
 | `POST /generations/{g}/analysis` | Store [one successful evaluation](../api/src/test/resources/contracts/v1/analysis-write.json). The receipt identifies its sequence and subject. Staged candidates stay private. A later live result updates its subject in the same transaction. |
+| `POST /generations/{g}/workers/{workerId}/analysis-history` | Send `sessionId` and the exact `rule` assignment. Recover [receipts](../api/src/test/resources/contracts/v1/analysis-history.json) for this generation and keyed results from this contest with the same rule ID, version and configuration hash. Empty candidate lists are reusable too. |
 | `PUT /generations/{g}/workers/{workerId}/checkpoint` | Confirm [an inclusive range](../api/src/test/resources/contracts/v1/checkpoint-write.json) of completed inputs. The response is the [current progress](../api/src/test/resources/contracts/v1/worker-progress.json), including all remaining gaps. |
 
 An evaluation is unique within a contest and generation by input sequence, rule ID, algorithm version, configuration hash and subject. Store the original session as provenance. Dependencies currently reference input sequences through that evaluation. Identical retries succeed even after an authorized transfer. A conflicting payload for the same evaluation or an extra subject after completion returns HTTP 409. Later input positions can record new evaluations of the same subject.
@@ -335,6 +336,16 @@ The [rule engine](../katalyzer/src/main/kotlin/org/icpclive/autoanalyst/katalyze
 | `RankPredictor` | Evaluate `submission:{id}` on its first observation only when pending. Use live-v3's optimistic row for that team and normal rows for rivals. Skip projections for multiple pending attempts on one problem. At or after freeze, use the team's actual rank for a submission notice. A later judgement leaves the prediction alone. |
 
 Candidates carry stable team, problem and submission IDs, message references, priority, tags and the original tested time or submission time. The dependencies include the effective metadata position, prior submission revision when available, previous input head for the standings context and triggering input. Sequence references belong to the generation identified by the write. The API records the originating session. Consumers see reconciled commentary. The underlying evaluations remain internal.
+
+### Optional source worker
+
+Run [`SmallFixAfterAccepted`](../README.md#run-the-optional-source-worker) alone on an optional Katalyzer process. It indexes visible ICPC submissions by team and problem. A visible acceptance is paired with the latest visible incorrect attempt submitted strictly earlier, breaking ties among eligible attempts by greatest submission ID in string order. Revisit affected pairs after late submissions, corrections and changes to visibility. The subject and logical key are both `submission:{acceptedId}`.
+
+Compare all advertised archives in order, including file name lines and UTF-8 text lines. A line insertion, deletion or substitution costs one. At most two edits produce one normal-priority message tagged `small-fix`. Larger changes produce an empty outcome. A formerly positive subject that is now judged incorrect or has lost its qualifying predecessor also gets an explicit empty outcome. Unavailable files defer work. The worker checks archive and entry hashes before comparing. It never sends source text to the commentary stream.
+
+The worker replays through the current feed head before evaluating the latest pair for each subject. It prefers recent work, periodically checking for new input. A SHA-256 `inputKey` covers the rule assignment, both normalized runs with verdicts, and the ordered file names, sizes and SHA-256 hashes grouped by archive. Matching manifests allow reuse without downloading the ZIPs again. The worker writes a fresh outcome with current generation dependencies even on a cache hit. On restart it recovers receipts, skips durable work and reconstructs unresolved gaps from the event feed.
+
+`sequence` identifies the change that triggered the evaluation. For a final snapshot of a subject, `evaluatedThrough` also identifies the feed head the worker checked. The API rejects a new stale snapshot with HTTP 409 `input_advanced` and the worker refreshes its input. An identical retry still succeeds. At activation an optional worker's final snapshots for the boundary can be applied despite unrelated gaps. Ordinary partial replay stays private. If the owner released before activation, a matching registration recovers those snapshots. A late snapshot on the active generation reconciles just its subject. Only contiguous completed ranges advance the checkpoint.
 
 ### Subjects, outcomes and identity
 

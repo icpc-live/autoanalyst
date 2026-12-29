@@ -26,6 +26,11 @@ class ConfigurationTest {
         assertEquals(500, loadConfiguration(directory, "extra", null).scoreboardMinIntervalMs)
         file.writeText("scoreboard: true\nscoreboardMinInterval: -1s")
         assertFailsWith<ConfigError> { loadConfiguration(directory, "extra", null) }
+        val source = "{type: SmallFixAfterAccepted, version: v1}"
+        read(source)
+        file.writeText("scoreboard: true\nrules: [$source]")
+        assertFailsWith<ConfigError> { loadConfiguration(directory, "extra", null) }
+        assertFailsWith<ConfigError> { read("$source, {type: RankingChange, version: v1}") }
         val rejected = read("{type: RejectedSubmissions, version: v1}")
         assertEquals(rejected, read("{type: RejectedSubmissions, version: v1, settings: {normalRankThreshold: 10}}"))
         assertNotEquals(rejected, read("{type: RejectedSubmissions, version: v1, settings: {normalRankThreshold: 0}}"))

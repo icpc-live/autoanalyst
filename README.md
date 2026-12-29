@@ -257,6 +257,20 @@ With the reference file, expect eight messages. These cover contest start and fi
 
 For scoreboard-only operation set `rules: []`. To split work, move a rule from `workers/main.yaml` to `workers/extra.yaml` with `scoreboard: false`. Start both with their respective `--worker` IDs. Each process replays the entire generation. Only one current session can own each rule.
 
+### Run the optional source worker
+
+Enable [source collection](#collect-submission-sources) in `api.yaml` and copy [workers/sources.yaml](examples/config/workers/sources.yaml) alongside `workers/main.yaml`. Leave `sources` out of `requiredWorkers` so a missing ZIP cannot delay activation. Keep `SmallFixAfterAccepted` alone in this worker with `scoreboard: false`. Start it in a separate terminal.
+
+```sh
+worker=katalyzer/build/install/katalyzer/bin/katalyzer
+"$worker" validate-config --config /path/to/contest --worker sources
+"$worker" serve --config /path/to/contest --worker sources
+```
+
+For each visible ICPC acceptance, the worker compares the source with the team's latest strictly earlier incorrect attempt on the same problem. At most two line edits produce a `small-fix` message. A larger change completes the evaluation silently. A rebuild can reuse either result after checking the pair, verdicts, file manifests and rule settings. Look for `source_result_reused` in the worker log.
+
+Missing files leave a gap in `progress.incomplete` on `GET /workers`. Newer fixes can still appear. The worker checks pending downloads about once a second and failed or unavailable sources about every 30 seconds. [Retry a failed download](#inspect-and-retry-a-download) after correcting the cause. The worker will pick it up without a restart. The bundled reference feed has no ZIPs, so leave this worker off for a standard replay.
+
 ### Check first activation
 
 The API waits for the current scoreboard owner to deliver standings at the initial boundary and for every `requiredWorkers` entry to complete all inputs through that point. The example requires `main`. Even with an empty list, a scoreboard is required. A session whose last heartbeat is older than `synchronization.workerHeartbeatTimeout` (default `10s`) cannot satisfy the gate. It retains ownership until released or explicitly replaced. Optional workers can join later.

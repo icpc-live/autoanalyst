@@ -1,11 +1,14 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.model.v1.AnalysisHistory
+import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.GenerationState
 import org.icpclive.autoanalyst.model.v1.ResultRef
+import org.icpclive.autoanalyst.model.v1.ReusableResult
 import org.icpclive.autoanalyst.model.v1.RuleAssignment
 import org.icpclive.autoanalyst.model.v1.RuleCompletion
 import org.icpclive.autoanalyst.model.v1.SequenceRange
@@ -14,6 +17,7 @@ import org.icpclive.autoanalyst.model.v1.WorkerSession
 import org.jdbi.v3.core.Handle
 import java.security.MessageDigest
 
+internal class InputAdvanced : RuntimeException()
 internal class AnalysisConflict : RuntimeException()
 internal class IncompleteWork : RuntimeException()
 
@@ -40,6 +44,30 @@ internal fun Handle.progress(contest: String, generation: Long, head: Long, sess
 }
 
 internal class AnalysisStore(private val database: Database, private val contest: String) {
+    suspend fun history(generation: Long, worker: String, request: AnalysisHistoryRequest): AnalysisHistory = database.transaction { handle ->
+        val session = handle.currentSession(contest, worker, request.sessionId)
+        val rule = request.rule
+        if (rule !in session.rules) throw WorkerConflict()
+        handle.requireTarget(contest, generation)
+        val receipts = mutableListOf<ResultRef>()
+        val reusable = mutableMapOf<Pair<String, String>, ReusableResult>()
+        handle.createQuery(
+            """
+            SELECT generation_id, outcome FROM analysis_result
+            WHERE contest_id = :contest AND rule_id = :rule AND rule_version = :version AND config_hash = :hash
+            AND (generation_id = :generation OR outcome->>'inputKey' IS NOT NULL)
+            ORDER BY generation_id, sequence, subject
+            """.trimIndent(),
+        ).bind("contest", contest).bind("generation", generation).bind("rule", rule.ruleId)
+            .bind("version", rule.version).bind("hash", rule.configHash)
+            .map { row, _ -> row.getLong(1) to Json.decodeFromString<AnalysisOutcome>(row.getString(2)) }
+            .forEach { (id, result) ->
+                if (id == generation) receipts.add(ResultRef(result.sequence, result.subject))
+                result.inputKey?.let { key -> reusable[result.subject to key] = ReusableResult(result.subject, key, result.candidates) }
+            }
+        AnalysisHistory(receipts, reusable.values.toList())
+    }
+
     suspend fun submit(generation: Long, write: AnalysisWrite): ResultRef = database.transaction { handle ->
         val session = handle.currentSession(contest, write.workerId, write.sessionId)
         val result = write.outcome
@@ -62,6 +90,9 @@ internal class AnalysisStore(private val database: Database, private val contest
             return@transaction ref
         }
 
+        // Check after idempotency so a lost acknowledgement remains retryable.
+        if (result.evaluatedThrough != null && result.evaluatedThrough != current.throughSequence) throw InputAdvanced()
+
         // Once the worker has declared the exact subject set, no late addition is
         // allowed, even after this rule transfers to a different worker.
         val sealed = handle.createQuery(
@@ -83,7 +114,7 @@ internal class AnalysisStore(private val database: Database, private val contest
         ).bind("contest", contest).bind("generation", generation).bind("seq", result.sequence)
             .bind("rule", rule.ruleId).bind("version", rule.version).bind("hash", rule.configHash)
             .bind("subject", result.subject).bind("session", session.sessionId).bind("outcome", Json.encodeToString(result)).execute()
-        if (current.state == GenerationState.ACTIVE && result.sequence > current.boundarySequence) {
+        if (current.state == GenerationState.ACTIVE && (result.sequence > current.boundarySequence || result.evaluatedThrough != null)) {
             Reconciliation(handle, contest, current).live(result)
         }
         ref
@@ -148,5 +179,7 @@ internal class AnalysisStore(private val database: Database, private val contest
 private fun validSubject(subject: String) = subject.isNotBlank() && subject.encodeToByteArray().size <= 1024 && '\u0000' !in subject
 
 private fun AnalysisOutcome.valid(head: Long) = sequence in 1..head && validSubject(subject) &&
+    (evaluatedThrough ?: sequence) >= sequence &&
+    (inputKey?.let { evaluatedThrough != null && it.matches(Regex("[0-9a-f]{64}")) } != false) &&
     dependencies.all { it in 1..sequence } && candidates.distinctBy { it.logicalKey }.size == candidates.size &&
     candidates.all { validSubject(it.logicalKey) && it.message.isNotBlank() && '\u0000' !in it.message }

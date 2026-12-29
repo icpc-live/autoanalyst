@@ -16,6 +16,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.utils.io.ExperimentalKtorApi
 import org.icpclive.autoanalyst.model.ApiError
+import org.icpclive.autoanalyst.model.v1.AnalysisHistory
+import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.ResultRef
@@ -43,6 +45,8 @@ private suspend inline fun <reified T : Any, reified R : Any> RoutingCall.worker
         respond(HttpStatusCode.BadRequest, invalidRequest)
     } catch (_: WorkerConflict) {
         respond(HttpStatusCode.Conflict, ApiError("worker_conflict", "Conflicting ownership or stale worker session"))
+    } catch (_: InputAdvanced) {
+        respond(HttpStatusCode.Conflict, ApiError("input_advanced", "Refresh the worker feed before submitting this snapshot"))
     } catch (_: AnalysisConflict) {
         respond(HttpStatusCode.Conflict, ApiError("analysis_conflict", "Conflicting or already completed analysis"))
     } catch (_: IncompleteWork) {
@@ -56,7 +60,7 @@ private suspend inline fun <reified T : Any, reified R : Any> RoutingCall.worker
 private inline fun <reified T : Any, reified R : Any> Operation.Builder.workerOperation(id: String, title: String) {
     operationId = id
     summary = title
-    val generationWrite = T::class == AnalysisWrite::class || T::class == CheckpointWrite::class
+    val generationWrite = T::class == AnalysisWrite::class || T::class == CheckpointWrite::class || T::class == AnalysisHistoryRequest::class
     parameters {
         path("contestId") {
             schema = jsonSchema<String>()
@@ -149,6 +153,12 @@ internal fun Route.workerRoutes(contestId: String, store: WorkerStore, generatio
         call.workerRequest<WorkerRelease, WorkerSession>(contestId) { store.release(requireNotNull(call.pathParameters["workerId"]), it.sessionId) }
     }.describe { workerOperation<WorkerRelease, WorkerSession>("releaseWorker", "Release this worker session") }
 
+    post("/generations/{generationId}/workers/{workerId}/analysis-history") {
+        val generation = call.resolveGeneration(contestId, generations) ?: return@post
+        call.workerRequest<AnalysisHistoryRequest, AnalysisHistory>(contestId) {
+            analysis.history(generation.id, requireNotNull(call.pathParameters["workerId"]), it)
+        }
+    }.describe { workerOperation<AnalysisHistoryRequest, AnalysisHistory>("getAnalysisHistory", "Recover receipts and matching rule evaluations for the current owner") }
     post("/generations/{generationId}/analysis") {
         val generation = call.resolveGeneration(contestId, generations) ?: return@post
         call.workerRequest<AnalysisWrite, ResultRef>(contestId) { analysis.submit(generation.id, it) }

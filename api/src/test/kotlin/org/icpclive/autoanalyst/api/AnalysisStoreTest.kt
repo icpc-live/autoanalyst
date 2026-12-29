@@ -5,6 +5,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.model.v1.AnalysisCandidate
+import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
@@ -47,6 +48,74 @@ class AnalysisStoreTest {
             RuleCompletion(rule.ruleId, writes.filter { it.outcome.rule == rule }.map { ResultRef(it.outcome.sequence, it.outcome.subject) })
         },
     )
+
+    @Test
+    fun snapshotReceiptsSurviveAdvanceAndOnlyTheCurrentOwnerCanRecoverMatchingResults() = runBlocking {
+        val events = normalize(referenceSource(directory).replay())
+        TestDatabase().open().use { database ->
+            val generations = GenerationStore(database, "practice")
+            val initial = generations.stage(events.take(3))
+            val workers = WorkerStore(database, "practice", emptyList())
+            val store = AnalysisStore(database, "practice")
+            val session = workers.register(worker).sessionId
+            val request = AnalysisHistoryRequest(session, first)
+            fun snapshot(id: String, key: Char, candidates: List<AnalysisCandidate>) = AnalysisWrite(
+                "main",
+                session,
+                AnalysisOutcome(3, first, "submission:$id", listOf(1, 3), candidates, 3, key.toString().repeat(64)),
+            )
+            val positive = snapshot("102", 'a', listOf(AnalysisCandidate("submission:102", 420000, "A small fix.")))
+            val negative = snapshot("101", 'b', emptyList())
+            assertFailsWith<InvalidWorkerRequest> { store.submit(initial.id, snapshot("bad", 'g', emptyList())) }
+            val ref = store.submit(initial.id, positive)
+            store.submit(initial.id, negative)
+            // The ordinary partial result must remain private during activation.
+            val ordinary = write(session, other, 2, "other")
+            store.submit(initial.id, ordinary.copy(outcome = ordinary.outcome.copy(candidates = positive.outcome.candidates)))
+            database.activate("practice", initial)
+            val journal = CommentaryStore(database, "practice")
+            assertEquals(first.ruleId, journal.list().single().ruleId)
+            generations.append(initial, events.drop(3))
+            assertEquals(ref, store.submit(initial.id, positive))
+            assertFailsWith<InputAdvanced> { store.submit(initial.id, snapshot("late", 'c', emptyList())) }
+            val history = store.history(initial.id, "main", request)
+            assertEquals(listOf(ResultRef(3, "submission:101"), ref), history.receipts)
+            assertEquals(listOf(negative.outcome.candidates, positive.outcome.candidates), history.reusable.map { it.candidates })
+            val replacement = GenerationStore(database, "practice", rebuild = true).stage(events)
+            assertFailsWith<ObsoleteGeneration> { store.history(initial.id, "main", request) }
+            assertEquals(history.copy(receipts = emptyList()), store.history(replacement.id, "main", request))
+            val upgraded = first.copy(version = "v2")
+            assertFailsWith<WorkerConflict> { store.history(replacement.id, "main", request.copy(rule = upgraded)) }
+            val fresh = workers.register(worker.copy(registrationId = "upgrade", rules = listOf(upgraded), replaceSessionId = session))
+            assertFailsWith<WorkerConflict> { store.history(replacement.id, "main", request) }
+            assertEquals(emptyList(), store.history(replacement.id, "main", AnalysisHistoryRequest(fresh.sessionId, upgraded)).reusable)
+        }
+    }
+
+    @Test
+    fun finalSnapshotSurvivesReleaseBeforeActivation() = runBlocking {
+        val events = referenceSource(directory).replay()
+        TestDatabase().open().use { database ->
+            val generation = GenerationStore(database, "practice").stage(events)
+            val workers = WorkerStore(database, "practice", emptyList())
+            val store = AnalysisStore(database, "practice")
+            val session = workers.register(worker).sessionId
+            val candidate = AnalysisCandidate("submission:102", 420000, "A small fix.")
+            val outcome = AnalysisOutcome(3, first, candidate.logicalKey, listOf(1, 3), listOf(candidate), 5)
+            val result = AnalysisWrite("main", session, outcome)
+            store.submit(generation.id, result)
+            store.complete(generation.id, "main", checkpoint(session, 1, 5, result))
+            workers.release("main", session)
+            database.activate("practice", generation)
+            val journal = CommentaryStore(database, "practice")
+            assertEquals(emptyList(), journal.list())
+            val next = workers.register(worker.copy(registrationId = "resume"))
+            val original = journal.list().single()
+            assertEquals(first.ruleId, original.ruleId)
+            workers.register(worker.copy(registrationId = "again", replaceSessionId = next.sessionId))
+            assertEquals(original, journal.list().single())
+        }
+    }
 
     @Test
     fun outOfOrderRangesSurviveCrashBeforeAcknowledgement() = runBlocking {

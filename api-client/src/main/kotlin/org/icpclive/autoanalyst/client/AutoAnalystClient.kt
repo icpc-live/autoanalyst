@@ -35,6 +35,8 @@ import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
 import org.icpclive.autoanalyst.model.v1.ActivityReport
 import org.icpclive.autoanalyst.model.v1.AnalysisFrame
+import org.icpclive.autoanalyst.model.v1.AnalysisHistory
+import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
 import org.icpclive.autoanalyst.model.v1.Commentary
@@ -220,6 +222,12 @@ class AutoAnalystClient(baseUrl: String) : AutoCloseable {
         contestPath(contestId, "workers", workerId, "release")
         contentType(ContentType.Application.Json)
         setBody(WorkerRelease(sessionId))
+    }.checked().body()
+
+    suspend fun analysisHistory(contestId: String, generationId: Long, workerId: String, request: AnalysisHistoryRequest): AnalysisHistory = http.post {
+        contestPath(contestId, "generations", generationId.toString(), "workers", workerId, "analysis-history")
+        contentType(ContentType.Application.Json)
+        setBody(request)
     }.checked().body()
 
     suspend fun submitAnalysis(contestId: String, generationId: Long, request: AnalysisWrite): ResultRef = http.post {

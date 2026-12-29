@@ -76,7 +76,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/contests/{contestId}/generations/{generationId}/analysis": {
+    "/api/v1/contests/{contestId}/generations/{generationId}/workers/{workerId}/analysis-history": {
         parameters: {
             query?: never;
             header?: never;
@@ -85,8 +85,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Store a completed rule evaluation */
-        post: operations["submitAnalysis"];
+        /** Recover receipts and matching rule evaluations for the current owner */
+        post: operations["getAnalysisHistory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -104,6 +104,23 @@ export interface paths {
         /** Confirm a range and return contiguous progress */
         put: operations["completeWork"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contestId}/generations/{generationId}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a completed rule evaluation */
+        post: operations["submitAnalysis"];
         delete?: never;
         options?: never;
         head?: never;
@@ -635,6 +652,16 @@ export interface components {
             version: string;
             configHash: string;
         };
+        /** AnalysisHistoryRequest */
+        AnalysisHistoryRequest: {
+            sessionId: string;
+            rule: components["schemas"]["RuleAssignment"];
+        };
+        /** ResultRef */
+        ResultRef: {
+            sequence: number;
+            subject: string;
+        };
         /** AnalysisCandidate */
         AnalysisCandidate: {
             logicalKey: string;
@@ -647,24 +674,16 @@ export interface components {
             priority?: "LOW" | "NORMAL" | "BREAKING";
             tags?: string[];
         };
-        /** AnalysisOutcome */
-        AnalysisOutcome: {
-            sequence: number;
-            rule: components["schemas"]["RuleAssignment"];
+        /** ReusableResult */
+        ReusableResult: {
             subject: string;
-            dependencies: number[];
+            inputKey: string;
             candidates: components["schemas"]["AnalysisCandidate"][];
         };
-        /** AnalysisWrite */
-        AnalysisWrite: {
-            workerId: string;
-            sessionId: string;
-            outcome: components["schemas"]["AnalysisOutcome"];
-        };
-        /** ResultRef */
-        ResultRef: {
-            sequence: number;
-            subject: string;
+        /** AnalysisHistory */
+        AnalysisHistory: {
+            receipts: components["schemas"]["ResultRef"][];
+            reusable: components["schemas"]["ReusableResult"][];
         };
         /** SequenceRange */
         SequenceRange: {
@@ -689,6 +708,22 @@ export interface components {
             committedThrough: number;
             lag: number;
             incomplete: components["schemas"]["SequenceRange"][];
+        };
+        /** AnalysisOutcome */
+        AnalysisOutcome: {
+            sequence: number;
+            rule: components["schemas"]["RuleAssignment"];
+            subject: string;
+            dependencies: number[];
+            candidates: components["schemas"]["AnalysisCandidate"][];
+            evaluatedThrough?: number | null;
+            inputKey?: string | null;
+        };
+        /** AnalysisWrite */
+        AnalysisWrite: {
+            workerId: string;
+            sessionId: string;
+            outcome: components["schemas"]["AnalysisOutcome"];
         };
         /** AnalysisFrame.Activated */
         "AnalysisFrame.Activated": {
@@ -1550,29 +1585,30 @@ export interface operations {
             };
         };
     };
-    submitAnalysis: {
+    getAnalysisHistory: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 contestId: string;
                 generationId: number;
+                workerId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AnalysisWrite"];
+                "application/json": components["schemas"]["AnalysisHistoryRequest"];
             };
         };
         responses: {
-            /** @description Store a completed rule evaluation */
+            /** @description Recover receipts and matching rule evaluations for the current owner */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResultRef"];
+                    "application/json": components["schemas"]["AnalysisHistory"];
                 };
             };
             /** @description Invalid worker request */
@@ -1646,6 +1682,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerProgress"];
+                };
+            };
+            /** @description Invalid worker request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown contest or generation */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflicting ownership, session, outcome or incomplete work */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Generation unavailable */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Source synchronization in progress */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    submitAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contestId: string;
+                generationId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisWrite"];
+            };
+        };
+        responses: {
+            /** @description Store a completed rule evaluation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultRef"];
                 };
             };
             /** @description Invalid worker request */

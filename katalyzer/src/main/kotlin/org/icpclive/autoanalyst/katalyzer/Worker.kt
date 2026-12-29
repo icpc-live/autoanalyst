@@ -109,6 +109,12 @@ internal class Worker(
         var publisher: Job? = null
         try {
             val previous = retryTransient { client.workers(contest) }.sessions.singleOrNull { it.sessionId == session }?.progress
+            val source = rules.singleOrNull()?.takeIf { it.rule == SmallFixAfterAccepted }
+            if (source != null) {
+                val worker = SourceWorker(client, contest, id, session, generation, source.assignment)
+                worker.run(previous?.takeIf { it.generationId == generation }, { discover() }) { progress.cursor = it }
+                return@coroutineScope
+            }
             val resume = previous?.takeIf { it.generationId == generation }?.committedThrough ?: 0L
             var committed = resume
             val engine = rules.takeIf { it.isNotEmpty() }?.let { RuleEngine(it, resume) }

@@ -12,6 +12,7 @@ import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ApiError
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.v1.AnalysisHistoryRequest
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.AnalysisWrite
 import org.icpclive.autoanalyst.model.v1.CheckpointWrite
@@ -142,6 +143,8 @@ internal suspend fun verifyAnalysisContract(client: AutoAnalystClient) {
         assertEquals(fixture("worker-progress"), Json.encodeToJsonElement(complete(finish)))
     }
     val status = client.workers("practice").sessions.single { it.workerId == worker.workerId }
+    val history = client.analysisHistory("practice", 1, worker.workerId, AnalysisHistoryRequest(worker.sessionId, outcome.outcome.rule))
+    assertEquals(fixture("analysis-history"), Json.encodeToJsonElement(history))
     assertEquals(fixture("worker-progress"), Json.encodeToJsonElement(checkNotNull(status.progress)))
     val noResults = finish.copy(completed = SequenceRange(1, 2), rules = listOf(RuleCompletion("sample", emptyList())))
     assertEquals(WorkerProgress(1, 5, 5, 0, emptyList()), complete(noResults))
@@ -241,7 +244,9 @@ internal fun verifyContract(baseUrl: String) {
         assertEquals("getGeneration", spec.at("paths", "$generations/{generationId}", "get", "operationId").jsonPrimitive.content)
         val results = spec.at("paths", "$generations/{generationId}/analysis", "post")
         val checkpoint = spec.at("paths", "$generations/{generationId}/workers/{workerId}/checkpoint", "put")
-        for ((operation, type) in listOf(results to "AnalysisWrite", checkpoint to "CheckpointWrite")) {
+        val history = spec.at("paths", "$generations/{generationId}/workers/{workerId}/analysis-history", "post")
+        assertEquals("getAnalysisHistory", history.at("operationId").jsonPrimitive.content)
+        for ((operation, type) in listOf(results to "AnalysisWrite", checkpoint to "CheckpointWrite", history to "AnalysisHistoryRequest")) {
             val schema = operation.at("requestBody", "content", "application/json", "schema")
             assertEquals("#/components/schemas/$type", schema.at("\$ref").jsonPrimitive.content)
             assertTrue("409" in operation.at("responses").jsonObject)

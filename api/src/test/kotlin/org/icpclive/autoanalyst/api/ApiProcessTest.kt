@@ -1051,6 +1051,91 @@ class ApiProcessTest {
         }
     }
 
+    @Test
+    fun optionalSourceWorkerRecoversAGapAndReusesBothKindsOfResult() {
+        val (internal, external) = ports()
+        configure(internal, external)
+        referenceSource(directory)
+        api.appendText("\nrequiredWorkers: [main]\ningestion: {settingsFile: settings.json}\nsources: {enabled: true, retries: 0}")
+        directory.resolve("workers").createDirectories().resolve("sources.yaml").writeText(requireNotNull(javaClass.getResource("/sources.yaml")).readText())
+        val feed = directory.resolve("contest.ndjson")
+        val lines = feed.readText().trim().lines().toMutableList()
+        fun String.attach(id: String) = replace("\"language_id\"", """"files":[{"href":"$id.zip","mime":"application/zip"}],"language_id"""")
+        val end = lines.removeLast()
+        for (i in 1..2) {
+            val id = (103 + i).toString()
+            lines += lines[14].replace("103", id).replace("0:12:", "0:${12 + i}:").replace("\"15\"", "\"${15 + 2 * i}\"").attach(id)
+            lines += lines[15].replace("103", id).replace("203", (203 + i).toString()).replace("0:12:", "0:${12 + i}:").replace("\"16\"", "\"${16 + 2 * i}\"")
+        }
+        lines += end.replace("\"17\"", "\"21\"")
+        lines[10] = lines[10].attach("101")
+        lines[14] = lines[14].attach("103")
+        feed.writeText(lines.joinToString("\n", postfix = "\n"))
+        fun archive(id: String, text: String) {
+            java.nio.file.Files.write(directory.resolve("$id.zip"), sourceZip("main.cpp" to text.encodeToByteArray()))
+        }
+        archive("101", "a\nb\nc")
+        archive("104", "a\nb\nC")
+        archive("105", "A\nB\nC")
+
+        val log = directory.resolve("sources.log")
+        suspend fun withSources(block: suspend () -> Unit) {
+            val child = startWorker(directory, "sources", "sources.log")
+            try {
+                block()
+            } catch (failure: Throwable) {
+                throw AssertionError(log.readText(), failure)
+            } finally {
+                child.destroy()
+                if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().waitFor()
+            }
+        }
+        AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
+            suspend fun progress() = client.workers("practice").sessions.singleOrNull { it.workerId == "sources" }?.progress
+            suspend fun fixes() = client.commentary("practice").filter { it.ruleId == "SmallFixAfterAccepted" }.sortedBy { it.id }
+            var original = emptyList<Commentary>()
+            runApi("serve") { process ->
+                awaitStartup(process)
+                runBlocking {
+                    withSources {
+                        awaitCondition {
+                            val state = progress() ?: return@awaitCondition false
+                            val gap = state.incomplete.singleOrNull() ?: return@awaitCondition false
+                            state.committedThrough > 0 && gap.fromSequence == gap.throughSequence && gap.throughSequence < state.headSequence
+                        }
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        assertEquals(SourceStatus.FAILED, client.submissionFiles("practice", "103").status)
+                        assertEquals("submission:104", fixes().single().logicalKey)
+                    }
+                    awaitCondition { progress() == null }
+                    archive("103", "a\nB\nc")
+                    client.retrySubmissionFiles("practice", "103")
+                    withSources {
+                        awaitCondition { progress()?.lag == 0L }
+                        original = fixes()
+                        assertEquals(listOf("submission:104", "submission:103"), original.map { it.logicalKey })
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+            runApi("serve", "--rebuild-contest") { process ->
+                awaitStartup(process)
+                runBlocking {
+                    awaitCondition { client.contestStatus("practice").stagedGeneration != null }
+                    withSources {
+                        awaitCondition { progress()?.lag == 0L }
+                        assertEquals(3, log.readText().lines().count { "source_result_reused" in it })
+                        withMain { awaitCondition { status(internal, "/health/ready") == 200 } }
+                        assertEquals(original, fixes())
+                    }
+                }
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     private fun httpSource(fixture: ClicsFixture) {
         directory.resolve("settings.json").writeText(
             """{"type":"clics","feeds":[{"source":"${fixture.url}","contestId":"practice"}]}""",
