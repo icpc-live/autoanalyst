@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.icpclive.autoanalyst.client.AutoAnalystClient
@@ -34,6 +35,7 @@ class ContestRehearsalTest {
     @TempDir
     lateinit var root: Path
     private val repo = Path.of(System.getProperty("release.root"))
+    private val previous = System.getProperty("previous.katalyzer")?.let { Path.of(it) }
     private val site get() = root.resolve("site")
     private val config get() = site.resolve("config")
     private val app get() = root.resolve("app")
@@ -79,11 +81,12 @@ class ContestRehearsalTest {
         for (worker in listOf("main", "sources")) {
             app.resolve("examples/config/workers/$worker.yaml").copyTo(config.resolve("workers/$worker.yaml"))
         }
-        config.resolve("common.yaml").writeText("contestId: practice\napiUrl: http://127.0.0.1:$internal\ntimeZone: UTC\nshutdownGracePeriod: 5s\n")
+        config.resolve("common.yaml").writeText("contestId: practice\napiUrl: http://127.0.0.1:$internal\ntimeZone: UTC\n")
         config.resolve("api.yaml").writeText(
             """
             internal: {port: $internal}
             external: {port: $external}
+            shutdownGracePeriod: 5s
             requiredWorkers: [main]
             database: {name: ${db.name}, port: ${db.port}, user: postgres, passwordFile: ../password}
             ingestion: {settingsFile: settings.json}
@@ -107,17 +110,65 @@ class ContestRehearsalTest {
         git(config, "init", "-q")
     }
 
-    private fun install(part: String, action: String, vararg names: String) {
+    private fun commitConfig(message: String) {
         git(config, "add", ".")
-        git(config, "-c", "user.name=Rehearsal", "-c", "user.email=test@example.org", "commit", "-qm", action)
+        git(config, "-c", "user.name=Rehearsal", "-c", "user.email=test@example.org", "commit", "-qm", message)
+    }
+
+    private fun manifest(bundle: Path) = Json.parseToJsonElement(bundle.resolve("release.json").readText()).jsonObject
+
+    private fun pack(part: String): JsonObject {
         val bundle = root.resolve(part)
         println(command("python3", "-B", app.resolve("deploy/package.py").toString(), part, config.toString()))
         command("unzip", "-q", app.resolve("build/releases/autoanalyst-$part.zip").toString(), "-d", bundle.toString())
-        val release = Json.parseToJsonElement(bundle.resolve("release.json").readText()).jsonObject
+        val release = manifest(bundle)
         assertEquals(git(config, "rev-parse", "HEAD"), release.getValue("configuration").jsonPrimitive.content)
         assertEquals(git(app, "rev-parse", "HEAD"), release.getValue("application").jsonPrimitive.content)
         println(release)
+        return release
+    }
+
+    private fun deploy(part: String, action: String, vararg names: String) {
+        val bundle = root.resolve(part)
         command("python3", bundle.resolve("deploy.py").toString(), action, *names, "--root", site.toString(), "--native")
+    }
+
+    private fun install() {
+        commitConfig("Configure single-host rehearsal")
+        val release = pack("bundle")
+        if (previous == null) {
+            deploy("bundle", "install", "icat", "api", "main", "sources", "code-analyzer")
+            return
+        }
+        // Repackage the trusted previous worker against this exact practice
+        // configuration. Only the disposable clone changes revisions.
+        val old = manifest(previous)
+        val revision = old.getValue("application").jsonPrimitive.content
+        require(revision.matches(Regex("[0-9a-f]{40}")))
+        val hash = old.getValue("components").jsonObject.getValue("katalyzer")
+        require(hash != release.getValue("components").jsonObject.getValue("katalyzer"))
+        git(app, "checkout", "--detach", "-q", revision)
+        previous.resolve("katalyzer.zip").copyTo(app.resolve("katalyzer/build/distributions/katalyzer.zip"), overwrite = true)
+        val repacked = pack("katalyzer")
+        assertEquals(hash, repacked.getValue("components").jsonObject.getValue("katalyzer"))
+        assertEquals(old["liveV3"], repacked["liveV3"])
+        deploy("bundle", "install", "icat", "api", "sources", "code-analyzer")
+        deploy("katalyzer", "install", "main")
+    }
+
+    private fun updateMain() {
+        if (previous == null) {
+            val worker = config.resolve("workers/main.yaml")
+            worker.writeText(worker.readText().replace("scoreboardMinInterval: 2s", "scoreboardMinInterval: 500ms"))
+            commitConfig("Reduce scoreboard publication delay")
+            pack("katalyzer")
+            deploy("katalyzer", "update", "main")
+        } else {
+            deploy("bundle", "update", "main")
+        }
+        val current = manifest(site.resolve("applications/main/current"))
+        assertEquals(git(repo, "rev-parse", "HEAD"), current.getValue("application").jsonPrimitive.content)
+        assertEquals(git(config, "rev-parse", "HEAD"), current.getValue("configuration").jsonPrimitive.content)
     }
 
     private fun log(name: String) = root.resolve("$name.log")
@@ -203,7 +254,7 @@ class ContestRehearsalTest {
         val broadcast = "http://127.0.0.1:$external"
         ClicsFixture().use { upstream ->
             configure(db, upstream, internal, external)
-            install("bundle", "install", "icat", "api", "main", "sources", "code-analyzer")
+            install()
             val lines = sourceEvents(upstream)
             upstream.rest = lines.dropLast(1)
             try {
@@ -240,9 +291,7 @@ class ContestRehearsalTest {
                         val main = sessions().getValue("main")
                         main.heartbeatOverdue && (main.progress?.lag ?: 0) > 0
                     }
-                    val worker = config.resolve("workers/main.yaml")
-                    worker.writeText(worker.readText().replace("scoreboardMinInterval: 2s", "scoreboardMinInterval: 500ms"))
-                    install("katalyzer", "update", "main")
+                    updateMain()
                     start("main", "--replace-session", owners.getValue("main").sessionId)
                     await("Replacement processes live finish") { caughtUp() && client.commentary(contest).size == REFERENCE_COMMENTARY_COUNT + 1 }
                     assertEquals(owners.getValue("sources").sessionId, sessions().getValue("sources").sessionId)
@@ -266,6 +315,7 @@ class ContestRehearsalTest {
                         ),
                     )
                     val entries = client.commentary(contest)
+                    val standings = client.activeScoreboard(contest).rows
                     val note = entries.single { it.ruleId == null }
                     assertEquals(5L, note.revision)
                     val journal = reader.replay()
@@ -289,6 +339,10 @@ class ContestRehearsalTest {
                     }
                     val replacement = checkNotNull(client.contestStatus(contest).activeGenerationId)
                     assertTrue(replacement > active)
+                    assertEquals(standings, client.activeScoreboard(contest).rows)
+                    val edits = client.edits(contest).items.map { checkNotNull(it.observation) }
+                    assertEquals(setOf(first, git(history, "rev-parse", "HEAD")), edits.map { it.batchId }.toSet())
+                    assertTrue(edits.all { it.attribution?.problemId == "bridges" })
                     assertEquals(entries.map { it.id to it.enteredFeedAt }, client.commentary(contest).map { it.id to it.enteredFeedAt })
                     assertEquals(note, client.commentaryItem(contest, note.id))
                     assertEquals(journal, reader.replay())

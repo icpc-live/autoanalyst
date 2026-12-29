@@ -138,6 +138,9 @@ tasks.register<Test>("contestRehearsal") {
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
     systemProperty("release.root", rootDir)
+    providers.gradleProperty("previousKatalyzer").orNull?.let {
+        systemProperty("previous.katalyzer", rootProject.file(it))
+    }
     dependsOn(":api:distZip", ":katalyzer:distZip", ":code-analyzer:distZip", ":icat:distZip", ":icat:installBrowser")
 }
 
