@@ -12,6 +12,7 @@ The AutoAnalyst API ingests a contest through live-v3, stores its history in Pos
 - [Implementation plan](docs/implementation-plan.md) tracks milestones, verification steps and planned build commands.
 - [Repository guide](AGENTS.md) describes the development workflow.
 - [Release and deployment guide](deploy/OPERATIONS.md) covers offline installation, individual updates and rollback with Compose or native processes.
+- [Single-host rehearsal](docs/contest-rehearsal.md) explains how to run `./gradlew :api:contestRehearsal` and records the worker upgrade and recovery checks.
 - [Recovery runbook](docs/generation-recovery.md) covers a runaway rule or oversized generation.
 
 ## iCAT

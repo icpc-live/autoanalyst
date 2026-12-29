@@ -170,9 +170,11 @@ M5.3 separates read-only views, note editing and seeded activity.
 
 JDK 21 `./gradlew --offline --warning-mode=fail clean build` caught a stale generated endpoint description. After `generateApiTypes` the root `build` passed with 56 JVM unit tests, 68 integration tests, 3 Chromium scenarios, OpenAPI export and 9 frontend tests. Compose v2.39.4 rendered default and overridden restart policies. No Docker daemon was available for a live restart test. The optional live-v3 composite check was skipped because the pin and adapter were unchanged.
 
-- [ ] **M7.5** Run a single-host rehearsal from the packaged bundle with a real browser, local upstream, backup collector and broadcast consumer. Record revisions, commands, outcomes and known gaps. Review readiness before opening the first v3 PR.
+- [x] **M7.5** Run a single-host rehearsal from the packaged bundle with a real browser, local upstream, backup collector and broadcast consumer. Record revisions, commands, outcomes and known gaps. Review readiness before opening the first v3 PR.
 
-**Verify** the operator can identify a stalled worker, investigate a failed synchronization, deploy a committed fix and resume without reannouncing old commentary or losing human work. Keep automated backups, Prometheus and AI inference outside this milestone.
+**M7.5 verification.** The [single-host rehearsal](contest-rehearsal.md) passed with an M7.3 worker upgraded to `1bb5412` and again with a committed configuration change. Both runs diagnosed the silent upstream and stalled worker, recovered an offline Git capture and rebuilt the contest without losing analyst work or duplicating broadcast events.
+
+JDK 21 `./gradlew --offline --warning-mode=fail clean build :api:contestRehearsal` passed with 56 JVM unit tests, 68 integration tests, 3 Chromium scenarios, the OpenAPI export, 9 frontend tests and the separate rehearsal. The native release is ready for review once CI passes on the next push. Docker startup, the optional live-v3 composite and contest-scale performance remain unverified. Automated backups, Prometheus and AI inference remain outside this milestone.
 
 ## Build and CI
 
