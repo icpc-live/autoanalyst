@@ -23,7 +23,7 @@ import org.icpclive.autoanalyst.model.ContestStatus
 internal val unknownContest = ApiError("contest_not_found", "Contest not found")
 
 @OptIn(ExperimentalKtorApi::class)
-internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore, requiredWorkers: List<String>, sources: SourceStore, queue: SourceQueue?) {
+internal fun Route.contestApi(contestId: String, database: Database, store: GenerationStore, requiredWorkers: List<String>, sources: SourceStore, queue: SourceQueue?, heartbeatTimeout: java.time.Duration) {
     val endpoints = route("/api/v1/contests/{contestId}") {
         generationRoutes(contestId, store)
         recomputationRoutes(contestId, store.progress, RecomputationStore(database, contestId))
@@ -33,7 +33,7 @@ internal fun Route.contestApi(contestId: String, database: Database, store: Gene
         sourceRoutes(contestId, database, store.progress, sources, queue)
         commentaryRoutes(contestId, store.progress, CommentaryStore(database, contestId))
         scoreboardRoutes(contestId, store, ScoreboardStore(database, contestId))
-        workerRoutes(contestId, WorkerStore(database, contestId, requiredWorkers), store, AnalysisStore(database, contestId))
+        workerRoutes(contestId, WorkerStore(database, contestId, requiredWorkers, heartbeatTimeout), store, AnalysisStore(database, contestId))
         get("/status") {
             if (call.pathParameters["contestId"] != contestId) {
                 call.respond(HttpStatusCode.NotFound, unknownContest)
@@ -43,7 +43,7 @@ internal fun Route.contestApi(contestId: String, database: Database, store: Gene
         }.describe {
             operationId = "getContestStatus"
             summary = "Read contest service status"
-            description = "Status includes synchronization progress for connected sources and remains available during a database outage."
+            description = "Synchronization observations, installed API revisions and active contest diagnostics. Storage and scoreboard fields are omitted during database outages."
             parameters {
                 path("contestId") {
                     description = "Configured contest identifier"

@@ -17,6 +17,8 @@ import org.icpclive.cds.plugins.clics.ClicsSettings
 import org.icpclive.cds.settings.toFlow
 import kotlin.time.TimeSource
 
+internal class SynchronizationFailed : RuntimeException()
+
 internal class StartupTimers(private val config: SynchronizationConfig) {
     private var first = false
     private var target = false
@@ -127,7 +129,7 @@ internal suspend fun Ingestion.followClics(store: GenerationStore, config: Synch
             store.progress.report("timeout", issues)
             log.atError().addKeyValue("phase", timers.phase).addKeyValue("elapsedMs", now())
                 .addKeyValue("discrepancies", issues.size).addKeyValue("sample", issues.take(8)).log("synchronization_timeout")
-            error("CLICS synchronization timed out")
+            throw SynchronizationFailed()
         }
         when (signal) {
             is Signal.Update -> {
@@ -143,13 +145,15 @@ internal suspend fun Ingestion.followClics(store: GenerationStore, config: Synch
 
             is Signal.Target -> {
                 val target = signal.value
+                if (target != null) store.progress.lastSuccessfulCheckAt = kotlin.time.Clock.System.now()
                 if (input.generation != null) {
                     diagnostics.check(input, target)
                     continue
                 }
                 if (target == null) {
                     store.progress.report("rest_target", failed = true)
-                    error("Unable to establish the fixed target")
+                    log.atError().addKeyValue("phase", "rest_target").log("synchronization_failed")
+                    throw SynchronizationFailed()
                 }
                 timers.targetReady(now())
                 if (target.thawed) input.reconcileThaw(target.runs)

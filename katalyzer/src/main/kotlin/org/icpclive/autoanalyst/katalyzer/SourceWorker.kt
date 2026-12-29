@@ -133,6 +133,9 @@ internal class SourceWorker(
                 val refs = receipts.filter { it.sequence in range.fromSequence..range.throughSequence }
                 val write = CheckpointWrite(session, range, listOf(RuleCompletion(rule.ruleId, refs)))
                 progress = retryTransient { client.completeWork(contest, generation, worker, write) }
+                log.atInfo().addKeyValue("generation", generation).addKeyValue("committedThrough", progress.committedThrough)
+                    .addKeyValue("sessionId", session).addKeyValue("resultsByRule", mapOf(rule.ruleId to refs.size))
+                    .addKeyValue("lag", progress.lag).log("checkpoint_accepted")
             }
             if (!advanced && ready.size <= BATCH_SIZE && ranges.size <= BATCH_SIZE) delay(1000)
             val latest = discover() ?: return

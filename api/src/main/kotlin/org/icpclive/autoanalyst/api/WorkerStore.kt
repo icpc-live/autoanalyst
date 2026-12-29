@@ -40,10 +40,14 @@ internal fun Handle.currentSession(contestId: String, worker: String, session: S
 ).bind("contest", contestId).bind("worker", worker).bind("session", session)
     .map { row, _ -> row.session() }.findOne().orElseThrow { WorkerConflict() }
 
-internal class WorkerStore(private val database: Database, private val contestId: String, private val requiredWorkers: List<String>) {
+internal class WorkerStore(private val database: Database, private val contestId: String, private val requiredWorkers: List<String>, private val heartbeatTimeout: java.time.Duration = java.time.Duration.ofSeconds(10)) {
     private fun sessions(handle: Handle) = handle.createQuery(
-        "SELECT * FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL ORDER BY worker_id",
-    ).bind("contest", contestId).map { row, _ -> row.session() }.list()
+        """
+        SELECT *, last_heartbeat_at < clock_timestamp() - :timeout * interval '1 millisecond' AS overdue
+        FROM worker_session WHERE contest_id = :contest AND closed_at IS NULL ORDER BY worker_id
+        """.trimIndent(),
+    ).bind("contest", contestId).bind("timeout", heartbeatTimeout.toMillis())
+        .map { row, _ -> row.session().copy(heartbeatOverdue = row.getBoolean("overdue")) }.list()
 
     suspend fun directory(includeProgress: Boolean = true) = database.transaction { handle ->
         val current = sessions(handle)

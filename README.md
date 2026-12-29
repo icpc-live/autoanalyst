@@ -62,7 +62,7 @@ Both commands load native live-v3 configuration when `ingestion` is present. Omi
 - For credential fields, use references such as `"$creds.password"` and set `credentialsFile` to a mounted JSON object mapping names such as `password` to strings. Keep that file outside Git.
 - `tuningFiles` lists [native rule arrays](examples/config/cds/advanced.json) in application order. Rules run on native metadata in order. A change to the effective configuration replaces a staged generation even when the resulting labels are identical. Keep secrets out of tuning files.
 
-Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database or listener startup failure exits with code 1. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
+Before binding either port, `serve` initializes an empty schema from [schema.sql](api/src/main/resources/schema.sql) or checks the existing Flyway history and applies pending contest upgrades. A database connection or listener startup failure exits with code 1. Flyway failures exit with code 3. If history validation fails, check the deployed branch and [schema lifecycle](docs/autoanalyst-api-design.md#schema-lifecycle) before restarting. Never reset a contest database.
 
 The examples bind to loopback. In another terminal, check the internal listener.
 
@@ -73,7 +73,9 @@ curl -i http://127.0.0.1:8100/health/ready
 
 Liveness returns HTTP 200 while the API is serving requests. Readiness requires both listeners, a working database connection and, with ingestion enabled, successful first activation. Expect HTTP 503 until you [start Katalyzer](#run-katalyzer) and it completes the initial work. A temporary database outage returns 503 on readiness while liveness stays at 200. The external listener on port 8099 serves only the three read-only commentary routes.
 
-The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The default shutdown budget is 30 seconds.
+The packaged server writes JSON logs to stdout. For readable local logs use `./gradlew :api:run --args="serve --config /path/to/contest"`. Ctrl+C or SIGTERM shuts down both listeners and closes the pool. The shared `shutdownGracePeriod` in `common.yaml` defaults to 30 seconds. `api.yaml` can override it for the two API listeners.
+
+See [operator diagnostics and restart policies](deploy/OPERATIONS.md#monitor-a-running-site) for the log events and exit codes. iCAT's Status page reports received and committed positions separately, highlights missing or overdue workers and shows the active scoreboard revision, buffered input, source counts and latest accepted edit batch. The API reports its packaged revisions when installed by the release tool. Git capture backlog remains in Code Analyzer logs.
 
 ## Internal API
 
@@ -97,7 +99,7 @@ For CLICS 2023-06 over HTTP, use the contest API root as `source` and omit the l
 {"type":"clics","feeds":[{"source":"https://example.invalid/api","contestId":"practice","feedVersion":"2023_06"}]}
 ```
 
-The API opens the native event feed while fetching one REST target from `/contests/{contestId}` and its `state`, `teams`, `problems`, `judgement-types`, `submissions` and `judgements` resources. While synchronizing, `/health/ready` returns 503, discovery returns an empty list and `/status` reports progress in `synchronization`. A failed initial target request or [startup timeout](docs/autoanalyst-api-design.md#clics-replay-compatibility) stops the process for investigation. Configure `initialDataTimeout` (120s), `inactivityTimeout` (10s) and `consistencyCheckInterval` (60s) in [api.yaml](examples/config/api.yaml).
+The API opens the native event feed while fetching one REST target from `/contests/{contestId}` and its `state`, `teams`, `problems`, `judgement-types`, `submissions` and `judgements` resources. While synchronizing, `/health/ready` returns 503, discovery returns an empty list and `/status` reports progress in `synchronization`. A failed initial target request or [startup timeout](docs/autoanalyst-api-design.md#clics-replay-compatibility) stops the process with code 4 for immediate investigation. Configure `initialDataTimeout` (120s), `inactivityTimeout` (10s) and `consistencyCheckInterval` (60s) in [api.yaml](examples/config/api.yaml).
 
 During live operation, status reports discrepancy counts, a sample of affected resources and the age of the mismatch. `persistent` counts resources differing in consecutive successful checks. `requestFailed` distinguishes a failed REST check. Check the upstream server and feed before deciding whether to rebuild. Live diagnostics never trigger an automatic rebuild. An explicit thaw allows a fresh REST read to reconcile previously hidden results.
 

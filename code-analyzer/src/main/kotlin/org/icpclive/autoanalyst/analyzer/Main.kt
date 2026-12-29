@@ -5,10 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
+import org.icpclive.autoanalyst.config.ConfigError
+import org.icpclive.autoanalyst.config.logStartup
 import org.icpclive.autoanalyst.config.readYaml
+import org.icpclive.autoanalyst.config.runWithShutdown
 import org.icpclive.autoanalyst.model.v1.MappingAction
 import org.icpclive.autoanalyst.model.v1.MappingWrite
 import org.slf4j.LoggerFactory
@@ -31,7 +33,10 @@ private suspend fun run(command: String, config: Configuration) = coroutineScope
     val collector = Collector(config, history)
     suspend fun capture() {
         val commit = collector.capture()
-        log.atInfo().addKeyValue("commit", commit).log("capture_complete")
+        val ack = history.ack()
+        val backlog = if (commit == null || commit == ack) 0 else history.git("rev-list", "--count", "--first-parent", if (ack == null) commit else "$ack..$commit").toInt()
+        log.atInfo().addKeyValue("commit", commit).addKeyValue("acknowledged", ack).addKeyValue("pendingBatches", backlog)
+            .addKeyValue("usableBytes", history.directory.toFile().usableSpace).log("capture_complete")
     }
     if (command == "capture") return@coroutineScope capture()
     AutoAnalystClient(config.common.apiUrl).use { client ->
@@ -92,13 +97,21 @@ fun main(args: Array<String>) {
         val config = configuration(Path.of(args[2]))
         if (args[0] == "map") {
             val command = readYaml<MappingCommand>(Path.of(args[3]))
-            AutoAnalystClient(config.common.apiUrl).use { client ->
-                val revision = runBlocking { client.mapFile(config.common.contestId, command.requestId, command.decision) }
+            config.common.runWithShutdown {
+                val revision = AutoAnalystClient(config.common.apiUrl).use { client -> client.mapFile(config.common.contestId, command.requestId, command.decision) }
                 log.atInfo().addKeyValue("revision", revision.revision).log("mapping_accepted")
             }
             return
         }
-        if (args[0] != "validate-config") runBlocking(Dispatchers.IO) { run(args[0], config) }
+        if (args[0] != "validate-config") {
+            config.common.logStartup("code-analyzer")
+            config.common.runWithShutdown { run(args[0], config) }
+        }
+    } catch (e: ConfigError) {
+        log.atError().addKeyValue("error", e.message).log("configuration_invalid")
+        exitProcess(2)
+    } catch (_: CancellationException) {
+        log.info("analyzer_stopped")
     } catch (e: Exception) {
         report(args[0], e)
         exitProcess(1)

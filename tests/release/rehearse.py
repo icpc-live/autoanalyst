@@ -68,9 +68,9 @@ def variant(part):
 
 
 def prepare():
-    for directory in ["deploy", "examples/config"]:
+    for directory in ["deploy", "examples/config", "docs/recovery"]:
         shutil.copytree(directory, app / directory)
-    for file in ["api/src/main/resources/schema.sql", "gradle/libs.versions.toml", "tests/e2e/contest.ndjson"]:
+    for file in ["api/src/main/resources/schema.sql", "gradle/libs.versions.toml", "tests/e2e/contest.ndjson", "docs/generation-recovery.md"]:
         (app / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, app / file)
     (app / ".gitignore").write_text("build/\n")
@@ -102,6 +102,7 @@ icatDirectory: ../web
         (repo / "unexpected").unlink()
     assert package("icat", "composite", live)["liveV3"] == upstream
     manifest = package("bundle", "release-a")
+    assert (root / "release-a/docs/recovery/trim-rule.sql").is_file()
     assert manifest["application"] == first and manifest["configuration"] == revision
     assert manifest["liveV3"] == "4db3b0c158615927499b23172a3906bbbe507d16"
     for repo, sha in [(app, first), (live, upstream), (config, revision)]:
@@ -175,6 +176,9 @@ try:
     for service in ["api", "main", "sources"]:
         start(service)
     before = sessions()
+    release = json.loads(get("/api/v1/contests/practice/status"))["release"]
+    installed = json.loads((site / "applications/api/current/release.json").read_text())
+    assert all(release[key] == installed[key] for key in ("application", "configuration", "liveV3"))
     def commentary():
         return json.loads(get("/api/contests/contest/commentary", "http://127.0.0.1:" + external))
 

@@ -84,6 +84,55 @@ class DatabaseTest {
     }
 
     @Test
+    fun contestUpgradeMatchesAFoldedFreshSchema() {
+        val upgraded = TestDatabase()
+        upgraded.execute("INSERT INTO contest(id) VALUES ('practice')")
+        val column = "label text NOT NULL DEFAULT 'Practice'"
+        val index = "CREATE INDEX contest_label ON public.contest(label);"
+        upgraded.upgrade("ALTER TABLE public.contest ADD COLUMN $column; $index")
+        val fresh = TestDatabase(empty = true)
+        val folded = directory.resolve("folded").toFile()
+        assertTrue(folded.mkdir())
+        val baseline = directory.resolve("V1__schema.sql").toFile().readText()
+        folded.resolve("V1__schema.sql").writeText(
+            baseline.replaceFirst("\n);", ",\n    $column\n);\n$index"),
+        )
+        migrate(fresh.source, "filesystem:$folded")
+        assertEquals(2, upgraded.count("flyway_schema_history"))
+        assertEquals(1, fresh.count("flyway_schema_history"))
+        assertEquals(1, upgraded.count("contest WHERE label = 'Practice'"))
+        assertEquals(fresh.catalog(), upgraded.catalog())
+    }
+
+    // Compare definitions, including defaults and generated expressions. OIDs,
+    // sequence positions, Flyway records and the existing contest rows differ.
+    private fun TestDatabase.catalog() = source.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery(
+                """
+                WITH relations AS (
+                    SELECT oid, relname, relkind FROM pg_class WHERE relnamespace='public'::regnamespace
+                    AND relkind IN ('r','v','S')
+                )
+                SELECT definition FROM (
+                    SELECT concat_ws('|', c.relname, c.relkind, a.attnum, a.attname, format_type(a.atttypid,a.atttypmod),
+                        a.attnotnull, a.attidentity, a.attgenerated, pg_get_expr(d.adbin,d.adrelid)) definition
+                    FROM relations c JOIN pg_attribute a ON a.attrelid=c.oid
+                    LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
+                    WHERE a.attnum>0 AND NOT a.attisdropped
+                    UNION ALL SELECT concat_ws('|', relname, conname, pg_get_constraintdef(p.oid))
+                        FROM relations c JOIN pg_constraint p ON p.conrelid=c.oid
+                    UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname='public'
+                    UNION ALL SELECT pg_get_viewdef(oid) FROM relations WHERE relkind='v'
+                    UNION ALL SELECT concat_ws('|', relname, seqstart, seqincrement, seqmax, seqmin, seqcache, seqcycle)
+                        FROM relations c JOIN pg_sequence s ON s.seqrelid=c.oid
+                ) definitions ORDER BY definition
+                """.trimIndent(),
+            ).use { result -> buildList { while (result.next()) add(result.getString(1)) } }
+        }
+    }
+
+    @Test
     fun brokenUpgradeRollsBackDDLAndCanBeRetried() {
         val db = TestDatabase()
         val create = "CREATE TABLE extra (id int);"

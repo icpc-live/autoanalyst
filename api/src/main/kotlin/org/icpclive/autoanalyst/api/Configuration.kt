@@ -39,7 +39,7 @@ internal data class ApiConfig(
     val sources: SourceConfig = SourceConfig(),
     val internal: Listener = Listener(8100),
     val external: Listener = Listener(8099),
-    val shutdownGracePeriod: Duration = Duration.ofSeconds(30),
+    val shutdownGracePeriod: Duration? = null,
     val database: DatabaseConfig,
     val requiredWorkers: List<String> = emptyList(),
     val icatDirectory: Path? = null,
@@ -93,7 +93,7 @@ internal fun loadConfiguration(directory: Path): Configuration {
     if (api.internal.port == api.external.port) {
         throw ConfigError("$apiFile: external.port must differ from internal.port")
     }
-    if (api.shutdownGracePeriod < Duration.ofMillis(1) || api.shutdownGracePeriod > Duration.ofMillis(Long.MAX_VALUE)) {
+    if (api.shutdownGracePeriod != null && api.shutdownGracePeriod !in Duration.ofMillis(1)..Duration.ofMillis(Long.MAX_VALUE)) {
         throw ConfigError("$apiFile: shutdownGracePeriod must be a positive duration in milliseconds or longer")
     }
 

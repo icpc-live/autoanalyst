@@ -25,6 +25,20 @@ class WorkerStoreTest {
     private val main = WorkerRegistration("main", "request-1", true, listOf(rule))
 
     @Test
+    fun lateHeartbeatIsVisibleWithoutTransferringOwnership() = runBlocking {
+        val db = TestDatabase()
+        db.open().use { database ->
+            val store = WorkerStore(database, "test", listOf("main"), java.time.Duration.ofSeconds(2))
+            val session = store.register(main)
+            db.execute("UPDATE worker_session SET last_heartbeat_at = clock_timestamp() - interval '5 seconds'")
+            assertTrue(store.directory().sessions.single().heartbeatOverdue)
+            assertFailsWith<WorkerConflict> { store.register(main.copy(registrationId = "retry")) }
+            store.heartbeat("main", WorkerHeartbeat(session.sessionId))
+            assertTrue(!store.directory().sessions.single().heartbeatOverdue)
+        }
+    }
+
+    @Test
     fun registrationRetriesAndRetiredSessionsSurviveRestart() = runBlocking {
         val db = TestDatabase()
         val original = db.open().use { WorkerStore(it, "test", listOf("main")).register(main) }

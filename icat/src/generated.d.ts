@@ -601,7 +601,7 @@ export interface paths {
         };
         /**
          * Read contest service status
-         * @description Status includes synchronization progress for connected sources and remains available during a database outage.
+         * @description Synchronization observations, installed API revisions and active contest diagnostics. Storage and scoreboard fields are omitted during database outages.
          */
         get: operations["getContestStatus"];
         put?: never;
@@ -1385,6 +1385,7 @@ export interface components {
             generationId?: number | null;
             receivedThrough: number;
             progress?: components["schemas"]["WorkerProgress"] | null;
+            heartbeatOverdue?: boolean;
         };
         /** WorkerDirectory */
         WorkerDirectory: {
@@ -1418,6 +1419,28 @@ export interface components {
             persistent: number;
             requestFailed: boolean;
             discrepancyAgeMs?: number | null;
+            /** Format: date-time */
+            lastUpdateAt?: string | null;
+            /** Format: date-time */
+            lastSuccessfulCheckAt?: string | null;
+        };
+        /** OperationsStatus */
+        OperationsStatus: {
+            activeThrough?: number | null;
+            scoreboardRevision?: number | null;
+            scoredThrough?: number | null;
+            downloadingSources: number;
+            failedSources: number;
+            artifactBytes: number;
+            latestBatch?: string | null;
+            /** Format: date-time */
+            latestBatchAt?: string | null;
+        };
+        /** ApiRelease */
+        ApiRelease: {
+            application: string;
+            configuration: string;
+            liveV3: string;
         };
         /** ContestStatus */
         ContestStatus: {
@@ -1427,6 +1450,8 @@ export interface components {
             activeGenerationId?: number | null;
             stagedGeneration?: components["schemas"]["Generation"] | null;
             historyRestricted?: boolean;
+            operations?: components["schemas"]["OperationsStatus"] | null;
+            release?: components["schemas"]["ApiRelease"] | null;
         };
     };
     responses: never;

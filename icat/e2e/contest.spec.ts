@@ -65,6 +65,8 @@ test("analysts follow one contest through standings, edits, commentary and corre
   await expect(heading).toHaveText("Contest status");
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Committed 5 of 5 · Lag 0/)).toBeVisible();
+  await expect(page.getByText(/Revision \d+ · Through 5 of 5/)).toBeVisible();
   await navigate("Scoreboard");
   const rows = page.locator("tbody tr");
   await expect(rows).toHaveCount(2);

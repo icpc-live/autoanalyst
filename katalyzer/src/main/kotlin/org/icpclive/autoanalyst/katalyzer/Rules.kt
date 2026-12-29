@@ -6,6 +6,7 @@ import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.CommentaryPriority
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.Result
+import org.icpclive.autoanalyst.model.v1.RuleAssignment
 import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.Scoring
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
@@ -65,6 +66,15 @@ private inline fun <reified T : Rule> List<ConfiguredRule>.ofType() = mapNotNull
     if (rule is T) assignment to rule else null
 }
 
+private inline fun <T> RuleAssignment.evaluateAt(sequence: Long, subject: String, action: () -> T): T = try {
+    action()
+} catch (e: Exception) {
+    log.atError().addKeyValue("ruleId", ruleId).addKeyValue("version", version)
+        .addKeyValue("sequence", sequence).addKeyValue("subject", subject)
+        .addKeyValue("cause", e.javaClass.simpleName).log("rule_failed")
+    throw e
+}
+
 // One upstream update can cause live-v3 to correct several computed runs.
 // Evaluate the net change per run after all derived updates have settled.
 internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThrough: Long = 0) {
@@ -84,7 +94,7 @@ internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThro
             if (frame.sequence > committedThrough) {
                 val dependencies = listOf(metadataAt, frame.sequence).filter { it > 0 }
                 for ((assignment, rule) in contestRules) {
-                    for (evaluation in rule.evaluate(metadata, input)) {
+                    for (evaluation in assignment.evaluateAt(frame.sequence, "contest") { rule.evaluate(metadata, input) }) {
                         results.add(AnalysisOutcome(frame.sequence, assignment, evaluation.subject, dependencies, evaluation.candidates))
                     }
                 }
@@ -102,7 +112,7 @@ internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThro
                 val run = checkNotNull(state.submission(id))
                 val change = RunChange(before, state, run, id == (input as? Run)?.id, info.freezeTimeMs)
                 for ((assignment, rule) in runRules) {
-                    val evaluation = rule.evaluate(change) ?: continue
+                    val evaluation = assignment.evaluateAt(frame.sequence, "submission:$id") { rule.evaluate(change) } ?: continue
                     // The previous head identifies the complete standings input.
                     // Retain direct metadata and submission references as well.
                     val dependencies = listOfNotNull(metadataAt, revisions[id], frame.sequence - 1, frame.sequence)
@@ -114,7 +124,7 @@ internal class RuleEngine(rules: List<ConfiguredRule>, private val committedThro
         if (input is Run) revisions[input.id] = frame.sequence
         if (milestones.isNotEmpty() && info.scoring == Scoring.ICPC && coverage.update(state, input is ContestMetadata)) {
             for ((assignment, rule) in milestones) {
-                val evaluation = coverage.evaluate(rule, info) ?: continue
+                val evaluation = assignment.evaluateAt(frame.sequence, "contest") { coverage.evaluate(rule, info) } ?: continue
                 if (frame.sequence <= committedThrough) continue
                 val closing = evaluation.candidates.singleOrNull()?.submissionIds?.single()
                 val dependencies = listOfNotNull(metadataAt, revisions[closing], frame.sequence - 1, frame.sequence)

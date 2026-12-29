@@ -1,7 +1,10 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.serialization.json.Json
+import org.icpclive.autoanalyst.config.installedRelease
+import org.icpclive.autoanalyst.model.ApiRelease
 import org.icpclive.autoanalyst.model.ContestStatus
+import org.icpclive.autoanalyst.model.OperationsStatus
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.ContestUpdate
 import org.icpclive.autoanalyst.model.v1.Generation
@@ -10,6 +13,7 @@ import org.icpclive.autoanalyst.model.v1.Run
 import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.jdbi.v3.core.Handle
 import java.sql.ResultSet
+import kotlin.time.toKotlinInstant
 
 private const val PAGE_SIZE = 128
 
@@ -44,16 +48,50 @@ internal class GenerationStore(
 
     suspend fun status(): ContestStatus {
         val sync = progress.status()
-        if (!database.available()) return ContestStatus(contestId, false, sync)
-        val current = generations()
-        return ContestStatus(
-            contestId,
-            true,
-            sync,
-            current.singleOrNull { it.state == GenerationState.ACTIVE }?.id,
-            current.singleOrNull { it.state == GenerationState.STAGED },
-            progress.historyRestricted,
-        )
+        val release = installedRelease?.let { ApiRelease(it.application, it.configuration, it.liveV3) }
+        val unavailable = ContestStatus(contestId, false, sync, historyRestricted = progress.historyRestricted, release = release)
+        if (!database.available()) return unavailable
+        return try {
+            database.transaction { handle ->
+                // One snapshot across cutover. Only expose the active scoreboard.
+                handle.createQuery(
+                    """
+                    SELECT staged.*, active.id AS active_id, active.through_sequence AS active_head,
+                        board.snapshot->>'revision' AS revision, board.snapshot->>'throughSequence' AS scored,
+                        sources.*, batch.batch_id, batch.recorded_at,
+                        (SELECT COALESCE(sum(octet_length(content)), 0) FROM source_artifact WHERE contest_id = :contest) AS bytes
+                    FROM (SELECT count(*) FILTER (WHERE status = 'DOWNLOADING') AS downloading,
+                                 count(*) FILTER (WHERE status = 'FAILED') AS failed
+                          FROM submission_source WHERE contest_id = :contest) sources
+                    LEFT JOIN generation active ON active.contest_id = :contest AND active.state = 'active'
+                    LEFT JOIN generation staged ON staged.contest_id = :contest AND staged.state = 'staged'
+                    LEFT JOIN scoreboard board ON board.contest_id = :contest AND board.generation_id = active.id
+                    LEFT JOIN (SELECT batch_id, recorded_at FROM edit_batch WHERE contest_id = :contest
+                               ORDER BY recorded_at DESC, batch_id DESC LIMIT 1) batch ON true
+                    """.trimIndent(),
+                ).bind("contest", contestId).map { row, _ ->
+                    val active = row.getString("active_id")?.toLong()
+                    val staged = row.getString("id")?.let { row.generation() }
+                    val operations = if (active == null && staged == null) {
+                        null
+                    } else {
+                        OperationsStatus(
+                            row.getString("active_head")?.toLong(),
+                            row.getString("revision")?.toLong(),
+                            row.getString("scored")?.toLong(),
+                            row.getLong("downloading"),
+                            row.getLong("failed"),
+                            row.getLong("bytes"),
+                            row.getString("batch_id"),
+                            row.getTimestamp("recorded_at")?.toInstant()?.toKotlinInstant(),
+                        )
+                    }
+                    ContestStatus(contestId, true, sync, active, staged, progress.historyRestricted, operations, release)
+                }.one()
+            }
+        } catch (_: org.jdbi.v3.core.ConnectionException) {
+            unavailable
+        }
     }
 
     suspend fun generations(): List<Generation> = database.transaction { handle ->

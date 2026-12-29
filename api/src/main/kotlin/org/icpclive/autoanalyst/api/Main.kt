@@ -1,7 +1,9 @@
 package org.icpclive.autoanalyst.api
 
 import kotlinx.coroutines.runBlocking
+import org.flywaydb.core.api.FlywayException
 import org.icpclive.autoanalyst.config.ConfigError
+import org.icpclive.autoanalyst.config.logStartup
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.sql.SQLException
@@ -30,6 +32,7 @@ fun main(args: Array<String>) {
     }
     log.atInfo().addKeyValue("contestId", config.common.contestId).log("configuration_valid")
     if (args[0] == "validate-config") return
+    config.common.logStartup("api")
 
     val database = try {
         Database.open(config.api.database, config.databasePassword)
@@ -37,6 +40,10 @@ fun main(args: Array<String>) {
         val failure = log.atError().addKeyValue("cause", e.javaClass.simpleName)
         val sqlError = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<SQLException>().firstOrNull()
         if (sqlError != null) failure.addKeyValue("sqlState", sqlError.sqlState)
+        if (e is FlywayException) {
+            failure.log("migration_failed")
+            exitProcess(3)
+        }
         failure.log("database_startup_failed")
         exitProcess(1)
     }
@@ -69,6 +76,8 @@ fun main(args: Array<String>) {
                 }
             }
         }
+    } catch (_: SynchronizationFailed) {
+        exitProcess(4)
     } catch (e: ConfigError) {
         log.atError().addKeyValue("error", e.message).log("ingestion_invalid")
         exitProcess(2)

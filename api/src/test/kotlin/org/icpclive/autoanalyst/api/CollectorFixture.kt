@@ -49,6 +49,15 @@ internal class CollectorFixture(private val root: Path, private val port: Int) {
         builder.environment()["JAVA_HOME"] = System.getProperty("java.home")
         val process = builder.redirectErrorStream(true).redirectOutput(log.toFile()).start()
         try {
+            if (command == "serve") {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                while ("capture_complete" !in log.readText() && process.isAlive && System.nanoTime() < deadline) Thread.sleep(50)
+                assertTrue("\"pendingBatches\":1" in log.readText().replace(" ", ""), log.readText())
+                process.destroy()
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS), log.readText())
+                assertTrue("shutdown_complete" in log.readText(), log.readText())
+                return
+            }
             assertTrue(process.waitFor(40, TimeUnit.SECONDS), log.readText())
             assertEquals(success, process.exitValue() == 0, log.readText())
         } finally {

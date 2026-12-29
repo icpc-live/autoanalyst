@@ -1,6 +1,5 @@
 package org.icpclive.autoanalyst.katalyzer
 
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.icpclive.autoanalyst.adapter.withContestState
 import org.icpclive.autoanalyst.client.ApiException
@@ -9,6 +8,7 @@ import org.icpclive.autoanalyst.config.CommonConfig
 import org.icpclive.autoanalyst.config.ConfigError
 import org.icpclive.autoanalyst.config.loadCommon
 import org.icpclive.autoanalyst.config.readYaml
+import org.icpclive.autoanalyst.config.runWithShutdown
 import org.icpclive.autoanalyst.model.v1.AnalysisOutcome
 import org.icpclive.autoanalyst.model.v1.RecomputeBatch
 import org.icpclive.autoanalyst.model.v1.RecomputeFinish
@@ -61,7 +61,7 @@ internal fun recomputeCommand(file: Path, validateOnly: Boolean): Int = try {
         log.info("configuration_valid")
         0
     } else {
-        val report = AutoAnalystClient(config.common.apiUrl).use { client -> runBlocking { recompute(client, config) } }
+        val report = config.common.runWithShutdown { AutoAnalystClient(config.common.apiUrl).use { client -> recompute(client, config) } }
         println(Json.encodeToString(report))
         if (report.conflicts.isEmpty() && report.deferred.isEmpty()) 0 else 3
     }

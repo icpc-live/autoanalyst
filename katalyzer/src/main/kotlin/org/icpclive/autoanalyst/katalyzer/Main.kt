@@ -1,15 +1,13 @@
 package org.icpclive.autoanalyst.katalyzer
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.config.ConfigError
+import org.icpclive.autoanalyst.config.logStartup
+import org.icpclive.autoanalyst.config.runWithShutdown
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 internal val log = LoggerFactory.getLogger("autoanalyst.katalyzer")
@@ -39,21 +37,11 @@ fun main(args: Array<String>) {
     log.atInfo().addKeyValue("workerId", config.registration.workerId).log("configuration_valid")
     if (args[0] == "validate-config") return
 
-    val stopped = CountDownLatch(1)
+    config.common.logStartup(config.registration.workerId)
     try {
-        runBlocking {
-            Runtime.getRuntime().addShutdownHook(
-                Thread {
-                    cancel()
-                    stopped.await(5, TimeUnit.SECONDS)
-                },
-            )
-            try {
-                AutoAnalystClient(config.common.apiUrl).use { client ->
-                    Worker(client, config.common.contestId, config.registration, config.scoreboardMinIntervalMs, config.rules).run()
-                }
-            } finally {
-                stopped.countDown()
+        config.common.runWithShutdown {
+            AutoAnalystClient(config.common.apiUrl).use { client ->
+                Worker(client, config.common.contestId, config.registration, config.scoreboardMinIntervalMs, config.rules).run()
             }
         }
     } catch (_: CancellationException) {

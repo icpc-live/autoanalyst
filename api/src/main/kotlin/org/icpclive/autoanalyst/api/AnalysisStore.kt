@@ -53,8 +53,9 @@ internal class AnalysisStore(private val database: Database, private val contest
         val reusable = mutableMapOf<Pair<String, String>, ReusableResult>()
         handle.createQuery(
             """
-            SELECT generation_id, outcome FROM analysis_result
+            SELECT generation_id, outcome FROM analysis_result r
             WHERE contest_id = :contest AND rule_id = :rule AND rule_version = :version AND config_hash = :hash
+            AND EXISTS (SELECT 1 FROM generation g WHERE g.contest_id = :contest AND g.id = r.generation_id AND g.state <> 'aborted')
             AND (generation_id = :generation OR outcome->>'inputKey' IS NOT NULL)
             ORDER BY generation_id, sequence, subject
             """.trimIndent(),

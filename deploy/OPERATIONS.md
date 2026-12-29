@@ -95,3 +95,43 @@ applications/main/current/bin/katalyzer serve --config "$PWD/config" --worker ma
 ```
 
 Check readiness, worker session IDs, progress and commentary after each switch. iCAT updates apply immediately in either mode.
+
+## Monitor a running site
+
+Open `/icat/contests/<id>/status`. Compare the generation being received with the checkpoint generation. The first incomplete range and lag reflect durable completion. A worker may receive the entire stream while waiting for one unavailable source. A heartbeat marked overdue uses the configured API threshold. Check the process, API failures and ownership before replacing a session. An idle contest alone is normal.
+
+```sh
+base=http://127.0.0.1:8100
+contest=practice
+curl -fsS "$base/health/live"
+curl -fsS "$base/health/ready"
+curl -fsS "$base/api/v1/contests/$contest/status"
+curl -fsS "$base/api/v1/contests/$contest/workers"
+docker compose ps -a
+docker compose logs --tail 100 api main
+df -h .
+du -sh history applications web
+```
+
+- During synchronization, check the phase, discrepancy age, last successful REST check or full poll, progress toward the staged boundary and buffered count. A successful check can still find disagreements. Persistent differences need operator review. The timestamps cannot prove continued upstream connectivity.
+- Compare `checkpoint_accepted` counts by rule across adjacent ranges. A spike warrants inspection of `analysis_result` using `docs/generation-recovery.md` in the release directory. Check `rule_failed` for rule, version, input sequence and subject. Cross-reference `worker_registered` and `replay_started` in the same process.
+- The API reports the last accepted edit batch. Check Code Analyzer logs for `backups_read`, `capture_skipped`, `capture_complete`, `batch_accepted` and `analyzer_failed`. Compare the Git head and acknowledged commit in `capture_complete` and watch pending batch count and free bytes. An unchanged backup need not create a new commit. Only the collector knows what has not reached the API.
+- `process_started` records installed application, configuration and live-v3 commits when available. Compare the release records, the actual configuration HEAD and the running process logs when debugging mixed versions. Inspect the host directly for storage and PostgreSQL volume usage. The artifact byte count excludes indexes, metadata and WAL.
+
+## Shutdown and restart
+
+Stop capture and workers before the API so that pending ref updates and session releases can finish. Stop finite jobs separately. Leave the database up until all writers have stopped. Keep the prior site stopped when switching contests.
+
+`common.yaml` sets `shutdownGracePeriod`, default 30 seconds. The API accepts a per-service override in `api.yaml`. Set `AA_STOP_GRACE` in the site's `.env` above the longest application budget, allowing time for the JVM to exit. The default is 45 seconds. Code Analyzer retains pending captures in Git. Re-run `drain` or restart `serve` with the same repository. A worker that cannot release its session logs `worker_release_failed`. Check the old process is gone and use its exact session ID for replacement. Resume an interrupted recomputation with the same unchanged YAML unless the job was discarded.
+
+Applications default to no automatic restart. Keep the API stopped after a failure for immediate diagnosis. PostgreSQL defaults to `unless-stopped`. The Compose example supports `AA_POSTGRES_RESTART`, `AA_MAIN_RESTART`, `AA_SOURCES_RESTART` and `AA_ANALYZER_RESTART` overrides. Keep the defaults during investigation. Compose cannot distinguish failure codes when restarting containers. Avoid loops that hide configuration errors or ownership conflicts. Check `docker compose config` and recreate affected services after policy changes. One-off jobs use `docker compose run --rm --no-deps`.
+
+| Exit | Operator action |
+|---|---|
+| 1 | Inspect the component error event, listener binding, database connectivity or worker assignment. |
+| 2 | Correct command arguments or configuration, validate offline and commit the fix. |
+| 3 from API | Inspect `migration_failed`, the deployed schema and Flyway history. Never reset or silently repair history. |
+| 4 from API | Inspect `synchronization_timeout` or `synchronization_failed` immediately. Check upstream access, the reported phase and sample differences before restarting. |
+| 3 from recomputation | Review the JSON report for deferred work or conflicts. |
+
+SIGTERM is an operator stop and may appear as exit 143. Check `listener_stopped` for each API listener and `shutdown_complete` for clients. Investigate `shutdown_timeout` or `background_shutdown_timeout` and verify the persisted state before resuming.

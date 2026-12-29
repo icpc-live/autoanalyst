@@ -52,6 +52,10 @@ def package(name, config_path, live_path=None):
         for file in ("deploy.py", "compose.yaml", "Dockerfile.runtime", "images.sh", "OPERATIONS.md"):
             shutil.copyfile(APP / "deploy" / file, root / file)
         # Only tracked examples travel with the tools. Never copy site configuration.
+        for file in git(APP, "ls-files", "docs/recovery", "docs/generation-recovery.md").splitlines():
+            target = root / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(APP / file, target)
         for file in git(APP, "ls-files", "examples/config").splitlines():
             target = root / file
             target.parent.mkdir(parents=True, exist_ok=True)

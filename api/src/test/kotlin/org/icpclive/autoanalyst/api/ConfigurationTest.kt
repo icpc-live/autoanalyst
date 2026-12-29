@@ -39,10 +39,21 @@ class ConfigurationTest {
             assertEquals("007", config.common.contestId)
             assertEquals(Listener(8100), config.api.internal)
             assertEquals(Listener(8099), config.api.external)
-            assertEquals(Duration.ofSeconds(30), config.api.shutdownGracePeriod)
+            assertEquals(Duration.ofSeconds(30), config.common.shutdownGracePeriod)
         } finally {
             if (previous == null) System.clearProperty("internal.port") else System.setProperty("internal.port", previous)
         }
+    }
+
+    @Test
+    fun sharedShutdownBudgetAndApiOverride() {
+        common.writeText("contestId: practice\napiUrl: http://localhost\ntimeZone: UTC\nshutdownGracePeriod: 4s")
+        api.writeText("$database\nshutdownGracePeriod: 500ms")
+        val config = loadConfiguration(directory)
+        assertEquals(Duration.ofSeconds(4), config.common.shutdownGracePeriod)
+        assertEquals(Duration.ofMillis(500), config.api.shutdownGracePeriod)
+        common.writeText("contestId: practice\napiUrl: http://localhost\ntimeZone: UTC\nshutdownGracePeriod: 0s")
+        rejected("common.yaml", "shutdownGracePeriod")
     }
 
     @Test

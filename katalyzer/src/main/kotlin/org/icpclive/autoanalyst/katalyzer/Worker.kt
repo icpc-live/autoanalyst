@@ -135,6 +135,7 @@ internal class Worker(
                     while ((pending.peek()?.sequence ?: Long.MAX_VALUE) <= committed) pending.remove()
                 }
                 log.atInfo().addKeyValue("generation", generation).addKeyValue("committedThrough", committed)
+                    .addKeyValue("sessionId", session).addKeyValue("resultsByRule", declarations.associate { it.ruleId to it.results.size })
                     .addKeyValue("lag", status.lag).log("checkpoint_accepted")
             }
 

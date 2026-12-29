@@ -14,6 +14,7 @@ import styles from "./App.module.css";
 
 export function Status({ data }: { data: Model["ContestStatus"] }) {
   const sync = data.synchronization;
+  const ops = data.operations;
   return (
     <section>
       <h1>Contest status</h1>
@@ -23,7 +24,18 @@ export function Status({ data }: { data: Model["ContestStatus"] }) {
         <dt>Active generation</dt>
         <dd>{data.activeGenerationId ?? "Waiting for activation"}</dd>
         <dt>Staged generation</dt>
-        <dd>{data.stagedGeneration?.id ?? "None"}</dd>
+        <dd>
+          {data.stagedGeneration ? (
+            <>
+              {" "}
+              {data.stagedGeneration.id} · Boundary{" "}
+              {data.stagedGeneration.boundarySequence} · Buffered{" "}
+              {data.stagedGeneration.bufferedCount ?? 0}
+            </>
+          ) : (
+            "None"
+          )}
+        </dd>
         <dt>History</dt>
         <dd>{data.historyRestricted ? "Restricted" : "Available"}</dd>
         {sync && (
@@ -37,11 +49,106 @@ export function Status({ data }: { data: Model["ContestStatus"] }) {
             <dd>
               {sync.discrepancies} ({sync.persistent} persistent){" "}
               {sync.sample.join(", ")}
+              {sync.discrepancyAgeMs != null &&
+                ` · ${sync.discrepancyAgeMs} ms old`}
             </dd>
+            <dt>Last observed change</dt>
+            <dd>{sync.lastUpdateAt ?? "None yet"}</dd>
+            <dt>Last successful upstream check</dt>
+            <dd>{sync.lastSuccessfulCheckAt ?? "None yet"}</dd>
+          </>
+        )}
+        {ops && (
+          <>
+            <dt>Active scoreboard</dt>
+            <dd>
+              {ops.scoreboardRevision != null
+                ? `Revision ${ops.scoreboardRevision} · Through ${ops.scoredThrough} of ${ops.activeThrough}`
+                : "Waiting for activation"}
+            </dd>
+            <dt>Submission sources</dt>
+            <dd>
+              {ops.downloadingSources} downloading · {ops.failedSources} failed
+              · {ops.artifactBytes} bytes stored
+            </dd>
+            <dt>Latest accepted edit batch</dt>
+            <dd>
+              {ops.latestBatch
+                ? `${ops.latestBatch} · ${ops.latestBatchAt}`
+                : "None yet"}
+            </dd>
+          </>
+        )}
+        {data.release && (
+          <>
+            <dt>API commit</dt>
+            <dd>{data.release.application}</dd>
+            <dt>Packaged configuration</dt>
+            <dd>{data.release.configuration}</dd>
+            <dt>live-v3 commit</dt>
+            <dd>{data.release.liveV3}</dd>
           </>
         )}
       </dl>
     </section>
+  );
+}
+
+export function WorkerStatus({
+  directory,
+}: {
+  directory: Model["WorkerDirectory"];
+}) {
+  const missing = directory.requiredWorkers.filter(
+    (id) => !directory.sessions.some((s) => s.workerId === id),
+  );
+  return (
+    <>
+      <p>Required workers · {directory.requiredWorkers.join(", ") || "None"}</p>
+      {missing.length > 0 && (
+        <Alert role="alert" color="red">
+          Missing required workers · {missing.join(", ")}
+        </Alert>
+      )}
+      {directory.sessions.map((session) => {
+        const progress = session.progress;
+        const gap = progress?.incomplete[0];
+        return (
+          <section key={session.sessionId}>
+            <h2>{session.workerId}</h2>
+            {session.heartbeatOverdue && (
+              <Alert role="alert" color="red">
+                Heartbeat overdue · Check the worker before replacing its
+                session
+              </Alert>
+            )}
+            <p>
+              {session.scoreboard && "Scoreboard · "}
+              {session.rules
+                .map((rule) => rule.ruleId + " " + rule.version)
+                .join(", ")}
+            </p>
+            <p>
+              Session {session.sessionId} · Last heartbeat{" "}
+              {session.lastHeartbeatAt}
+            </p>
+            <p>
+              Receiving generation {session.generationId ?? "—"} · Through{" "}
+              {session.receivedThrough}
+            </p>
+            {progress && (
+              <p>
+                Generation {progress.generationId} · Committed{" "}
+                {progress.committedThrough} of {progress.headSequence} · Lag{" "}
+                {progress.lag}
+                {gap &&
+                  ` · First incomplete range ${gap.fromSequence}–${gap.throughSequence}`}
+              </p>
+            )}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -57,23 +164,7 @@ function Workers() {
     <section>
       <h1>Workers</h1>
       {workers.error?.message}
-      {workers.data && (
-        <>
-          <p>
-            Required workers ·{" "}
-            {workers.data.requiredWorkers.join(", ") || "None"}
-          </p>
-          {workers.data.sessions.map((session) => (
-            <p key={session.sessionId}>
-              <strong>{session.workerId}</strong> ·{" "}
-              {session.scoreboard && "Scoreboard · "}
-              {session.rules.map((rule) => rule.ruleId).join(", ")} · Through{" "}
-              {session.receivedThrough} · Last heartbeat{" "}
-              {session.lastHeartbeatAt}
-            </p>
-          ))}
-        </>
-      )}
+      {workers.data && <WorkerStatus directory={workers.data} />}
     </section>
   );
 }

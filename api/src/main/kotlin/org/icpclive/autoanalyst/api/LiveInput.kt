@@ -4,6 +4,8 @@ import org.icpclive.autoanalyst.model.SynchronizationStatus
 import org.icpclive.autoanalyst.model.v1.ContestMetadata
 import org.icpclive.autoanalyst.model.v1.Generation
 import org.icpclive.autoanalyst.model.v1.Run
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 
 internal class Progress {
@@ -14,9 +16,18 @@ internal class Progress {
 
     @Volatile private var mismatchSince: Long? = null
 
+    @Volatile var lastUpdateAt: Instant? = null
+
+    @Volatile var lastSuccessfulCheckAt: Instant? = null
+
     fun status(): SynchronizationStatus? {
         val elapsed = start.elapsedNow().inWholeMilliseconds
-        return current?.copy(elapsedMs = elapsed, discrepancyAgeMs = mismatchSince?.let { (elapsed - it).coerceAtLeast(0) })
+        return current?.copy(
+            elapsedMs = elapsed,
+            discrepancyAgeMs = mismatchSince?.let { (elapsed - it).coerceAtLeast(0) },
+            lastUpdateAt = lastUpdateAt,
+            lastSuccessfulCheckAt = lastSuccessfulCheckAt,
+        )
     }
 
     val ready: Boolean get() = current == null || current?.phase == "live"
@@ -68,6 +79,7 @@ internal class LiveInput(private val store: GenerationStore) {
                 changes.add(event.copy(data = visible, thawed = thawed))
             }
         }
+        store.progress.lastUpdateAt = Clock.System.now()
         return true
     }
 

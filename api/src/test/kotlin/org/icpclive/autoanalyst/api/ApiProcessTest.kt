@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
 import org.icpclive.autoanalyst.client.ApiException
 import org.icpclive.autoanalyst.client.AutoAnalystClient
 import org.icpclive.autoanalyst.model.ContestStatus
@@ -182,8 +183,8 @@ class ApiProcessTest {
         }
         runApi("serve") { process ->
             assertTrue(process.waitFor(15, TimeUnit.SECONDS))
-            assertEquals(1, process.exitValue(), logs)
-            assertContains(logs, "database_startup_failed")
+            assertEquals(3, process.exitValue(), logs)
+            assertContains(logs, "migration_failed")
             assertContains(logs, "FlywayValidateException")
             assertFalse("api_started" in logs)
             assertFalse("listener_stopped" in logs)
@@ -304,6 +305,9 @@ class ApiProcessTest {
                         awaitCondition { caughtUp() }
                         awaitCondition { board() != null }
                         val snapshot = checkNotNull(board())
+                        val operations = requireNotNull(client.contestStatus("practice").operations)
+                        assertEquals(fixture("operations"), Json.encodeToJsonElement(operations))
+                        assertEquals(snapshot.revision, operations.scoreboardRevision)
                         verifyScoreboardContract(snapshot)
                         awaitCondition { sessions().getValue("main").progress?.committedThrough == snapshot.throughSequence }
                         val original = sessions()
@@ -770,6 +774,7 @@ class ApiProcessTest {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS))
         }
         collector.capture(5, "int main() {\n  return 0;\n}\n")
+        collector.run("serve")
         collector.run("drain", success = false)
         collector.capture(6, "int main() {\n  return 1;\n}\n")
         runApi("serve") { process ->
@@ -782,6 +787,7 @@ class ApiProcessTest {
             AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
                 runBlocking {
                     val first = client.edits("practice", limit = 2)
+                    assertTrue(client.contestStatus("practice").operations?.latestBatchAt != null)
                     val second = client.edits("practice", offset = requireNotNull(first.nextOffset))
                     val observations = first.items + second.items
                     assertEquals(listOf(240000L, 300000L, 360000L), observations.map { it.contestTimeMs })
@@ -1356,6 +1362,9 @@ class ApiProcessTest {
                         assertEquals(2, sources.failed.get())
                         assertEquals(1, sources.peak.get())
                         assertEquals(SourceStatus.AVAILABLE, files("102").status)
+                        val operations = requireNotNull(client.contestStatus("practice").operations)
+                        assertEquals(1L, operations.failedSources)
+                        assertTrue(operations.artifactBytes > 0)
                         assertEquals(404, assertFailsWith<ApiException> { client.submissionArchive("practice", "101", 0) }.status)
                         assertContains(logs, "source_failed")
                     }
@@ -1449,6 +1458,7 @@ class ApiProcessTest {
                         assertTrue(client.generations("practice").isEmpty())
                         upstream.feed.add(restore)
                         awaitCondition { sync().phase == "live" }
+                        assertTrue(sync().lastUpdateAt != null && sync().lastSuccessfulCheckAt != null)
                         withMain {
                             awaitCondition { status(internal, "/health/ready") == 200 }
                             val candidate = client.generations("practice").single()
@@ -1596,7 +1606,7 @@ class ApiProcessTest {
                 httpInput(upstream, "initialDataTimeout: $initial, inactivityTimeout: 400ms")
                 runApi("serve", "--rebuild-contest") { process ->
                     assertTrue(process.waitFor(16, TimeUnit.SECONDS), logs)
-                    assertEquals(1, process.exitValue(), logs)
+                    assertEquals(4, process.exitValue(), logs)
                     assertContains(logs, "synchronization_timeout")
                     assertContains(logs, phase)
                     assertFalse("generation_staged" in logs)

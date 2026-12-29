@@ -47,16 +47,19 @@ internal class Collector(private val config: Configuration, private val history:
         val backups = settings.cds?.let { Downloader(it) }
         try {
             val inputs = backups?.teams(config.common.contestId) ?: local()
+            val captured = mutableListOf<String>()
             for ((team, fetch) in inputs) {
                 if (!team.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*"))) continue
                 try {
                     teams[team] = records(fetch(), teams[team].orEmpty())
+                    captured.add(team)
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (e: Exception) {
                     log.atWarn().addKeyValue("teamId", team).addKeyValue("cause", e.javaClass.simpleName).log("capture_skipped")
                 }
             }
+            log.atInfo().addKeyValue("teams", captured).log("backups_read")
         } finally {
             backups?.close()
         }

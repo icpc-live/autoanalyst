@@ -4,7 +4,7 @@ x-runtime: &runtime
   pull_policy: never
   user: "${AA_UID:?set AA_UID}:${AA_GID:?set AA_GID}"
   init: true
-  stop_grace_period: 45s
+  stop_grace_period: "${AA_STOP_GRACE:-45s}"
   restart: "no"
   logging:
     driver: json-file
@@ -19,6 +19,7 @@ x-worker: &worker
 services:
   postgres:
     image: postgres:18
+    restart: "${AA_POSTGRES_RESTART:-unless-stopped}"
     pull_policy: never
     profiles: ["database"]
     environment:
@@ -55,6 +56,7 @@ services:
 
   main:
     <<: *worker
+    restart: "${AA_MAIN_RESTART:-no}"
     command: ["serve", "--config", "/config", "--worker", "main"]
     volumes:
       - ./applications/main:/app:ro
@@ -63,6 +65,7 @@ services:
 
   sources:
     <<: *worker
+    restart: "${AA_SOURCES_RESTART:-no}"
     profiles: ["sources"]
     command: ["serve", "--config", "/config", "--worker", "sources"]
     volumes:
@@ -72,6 +75,7 @@ services:
 
   code-analyzer:
     <<: *runtime
+    restart: "${AA_ANALYZER_RESTART:-no}"
     profiles: ["analyzer"]
     depends_on:
       api: {condition: service_started}

@@ -309,7 +309,7 @@ The following internal operations verify the current session and its responsibil
 | Request | Meaning |
 |---|---|
 | `POST /generations/{g}/analysis` | Store [one successful evaluation](../api/src/test/resources/contracts/v1/analysis-write.json). The receipt identifies its sequence and subject. Staged candidates stay private. A later live result updates its subject in the same transaction. |
-| `POST /generations/{g}/workers/{workerId}/analysis-history` | Send `sessionId` and the exact `rule` assignment. Recover [receipts](../api/src/test/resources/contracts/v1/analysis-history.json) for this generation and keyed results from this contest with the same rule ID, version and configuration hash. Empty candidate lists are reusable too. |
+| `POST /generations/{g}/workers/{workerId}/analysis-history` | Send `sessionId` and the exact `rule` assignment. Recover [receipts](../api/src/test/resources/contracts/v1/analysis-history.json) for this generation and keyed results from this contest with the same rule ID, version and configuration hash. Empty candidate lists are reusable too. Exclude aborted generations, including results left behind during interrupted cleanup. |
 | `PUT /generations/{g}/workers/{workerId}/checkpoint` | Confirm [an inclusive range](../api/src/test/resources/contracts/v1/checkpoint-write.json) of completed inputs. The response is the [current progress](../api/src/test/resources/contracts/v1/worker-progress.json), including all remaining gaps. |
 
 An evaluation is unique within a contest and generation by input sequence, rule ID, algorithm version, configuration hash and subject. Store the original session as provenance. Dependencies currently reference input sequences through that evaluation. Identical retries succeed even after an authorized transfer. A conflicting payload for the same evaluation or an extra subject after completion returns HTTP 409. Later input positions can record new evaluations of the same subject.
@@ -724,6 +724,10 @@ CI and local builds use the same tasks for individual archives and a complete bu
 4. Rollback is explicit. Check schema, configuration and data compatibility first. Switching binaries cannot undo erroneous commentary or restore missing state. Use scoped recomputation or an operator-triggered rebuild where necessary.
 
 ## Monitoring and failure handling
+
+The [operator guide](../deploy/OPERATIONS.md#monitor-a-running-site) lists checks, exit codes and restart settings. The internal `/status` response includes [operations](../api/src/test/resources/contracts/v1/operations.json) for the current contest and the installed API release when available. Only the active scoreboard contributes to these diagnostics. `lastUpdateAt` and `lastSuccessfulCheckAt` are observations in this process. `/workers` reports `heartbeatOverdue` using the database clock and the same timeout as activation. A late heartbeat does not transfer ownership or automatically change readiness after activation.
+
+The shared shutdown budget is `shutdownGracePeriod` in `common.yaml` with an optional override in `api.yaml`. API failures use exit 3 for migrations and exit 4 for CLICS startup synchronization. Keep the API on manual restart. Keep the outer Compose stop deadline longer than the application budget.
 
 Use structured JSON logs with rotation in production and readable local output in development. Include stable event names, timestamps, component and configuration revisions, contest, generation, sequence, worker session, rule and subject where relevant. Exclude credentials, hidden verdicts and privileged contents, including in upstream error diagnostics.
 

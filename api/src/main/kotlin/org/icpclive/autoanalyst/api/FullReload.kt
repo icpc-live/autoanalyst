@@ -78,6 +78,7 @@ internal class FullReload(private val store: GenerationStore, private val tuning
         val removed = input.runs.values.filter { !it.isHidden && it.id !in snapshot.ids }
         for (run in removed) input.accept(Observation(run.copy(isHidden = true)))
         input.commit()
+        store.progress.lastSuccessfulCheckAt = kotlin.time.Clock.System.now()
         store.progress.report("live")
     }
 

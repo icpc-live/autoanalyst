@@ -1,3 +1,4 @@
 contestId: practice
 apiUrl: http://127.0.0.1:8100
 timeZone: UTC
+shutdownGracePeriod: 30s

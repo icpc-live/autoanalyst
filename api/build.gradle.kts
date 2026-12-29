@@ -59,6 +59,7 @@ tasks.named<JavaExec>("run") {
 }
 
 tasks.processTestResources {
+    from(rootProject.file("docs/recovery")) { into("recovery") }
     from(rootProject.file("tests/e2e/contest.ndjson"))
     from(rootProject.file("tests/e2e/pcms.xml"))
     from(rootProject.file("examples/config/cds/advanced.json"))
@@ -104,6 +105,7 @@ val e2eTest = tasks.register<Test>("e2eTest") {
         inputs.dir(rootProject.file(path))
     }
     inputs.file(rootProject.file("gradle/libs.versions.toml"))
+    inputs.file(rootProject.file("docs/generation-recovery.md"))
     dependsOn(tasks.installDist, ":katalyzer:installDist", ":icat:bundle", ":icat:installBrowser")
     val workerHome = rootProject.file("katalyzer/build/install/katalyzer")
     dependsOn(":code-analyzer:installDist")
