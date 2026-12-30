@@ -2,6 +2,7 @@ package org.icpclive.autoanalyst.katalyzer
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,6 +26,7 @@ import org.icpclive.autoanalyst.model.v1.WorkerFrame
 import org.icpclive.autoanalyst.model.v1.WorkerHeartbeat
 import org.icpclive.autoanalyst.model.v1.WorkerProgress
 import org.icpclive.autoanalyst.model.v1.WorkerRegistration
+import org.icpclive.autoanalyst.model.v1.WorkerRelease
 import org.icpclive.autoanalyst.model.v1.WorkerSession
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -64,6 +66,40 @@ class WorkerTest {
             assertEquals((8L..12L).toList(), sent.map { it.revision })
             assertEquals(15L, sent.last().throughSequence)
             assertEquals(metadata.durationMs, sent.last().contestTimeMs)
+        }
+    }
+
+    @Test
+    fun shutdownDuringRegistrationReleasesTheAcceptedSession() = runBlocking {
+        val registration = WorkerRegistration("main", "launch", true, emptyList())
+        val session = WorkerSession("accepted", "main", true, emptyList(), Instant.fromEpochSeconds(0), null, 0)
+        val requests = ConcurrentLinkedQueue<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            AutoAnalystClient("http://127.0.0.1:${server.address.port}").use { client ->
+                withTimeout(10_000) {
+                    val job = launch(start = CoroutineStart.LAZY) { Worker(client, "practice", registration, 2_000).run() }
+                    server.createContext("/api/v1/contests/practice/") { exchange ->
+                        val path = exchange.requestURI.path.substringAfter("/practice/")
+                        val body = exchange.requestBody.bufferedReader().readText()
+                        requests.add("$path $body")
+                        // The API has committed the session, but the worker has not received its ID yet.
+                        if (path == "workers") job.cancel()
+                        val response = Json.encodeToString(session).toByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json")
+                        exchange.sendResponseHeaders(200, response.size.toLong())
+                        exchange.responseBody.use { it.write(response) }
+                    }
+                    server.start()
+                    job.join()
+                }
+            }
+            assertEquals(
+                listOf("workers ${Json.encodeToString(registration)}", "workers/main/release ${Json.encodeToString(WorkerRelease(session.sessionId))}"),
+                requests.toList(),
+            )
+        } finally {
+            server.stop(0)
         }
     }
 

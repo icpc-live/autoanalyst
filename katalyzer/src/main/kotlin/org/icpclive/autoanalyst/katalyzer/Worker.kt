@@ -5,7 +5,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,9 +62,15 @@ internal class Worker(
     private var replay: Replay? = null
 
     suspend fun run() {
-        val session = retryTransient { client.register(contest, registration) }.sessionId
-        log.atInfo().addKeyValue("workerId", id).addKeyValue("sessionId", session).log("worker_registered")
+        val session = retryTransient {
+            currentCoroutineContext().ensureActive()
+            // Ownership becomes visible before the reply arrives. Finish this bounded
+            // request so shutdown can release the exact session. Backoff stays cancellable.
+            withContext(NonCancellable) { client.register(contest, registration) }
+        }.sessionId
         try {
+            currentCoroutineContext().ensureActive()
+            log.atInfo().addKeyValue("workerId", id).addKeyValue("sessionId", session).log("worker_registered")
             coroutineScope {
                 launch {
                     while (true) {

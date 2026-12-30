@@ -399,20 +399,24 @@ class ApiProcessTest {
                     awaitStartup(process)
                     AutoAnalystClient("http://127.0.0.1:$internal").use { client ->
                         runBlocking {
+                            // A resumed generation can already have zero lag at registration.
+                            // Wait for this process to report receiving the replay as well.
+                            suspend fun replayProgress(id: String) = client.workers("practice").sessions.singleOrNull { it.workerId == id }?.let { worker ->
+                                worker.progress?.takeIf { worker.generationId == it.generationId && worker.receivedThrough == it.headSequence }
+                            }
+
                             // Settle optional work before activation so the two passes
                             // compare the same coverage, including any deferred subject.
                             withSources {
                                 awaitCondition {
-                                    val progress = client.workers("practice").sessions.singleOrNull { it.workerId == "sources" }?.progress
-                                        ?: return@awaitCondition false
+                                    val progress = replayProgress("sources") ?: return@awaitCondition false
                                     if (missing == null) return@awaitCondition progress.lag == 0L
                                     val gap = progress.incomplete.singleOrNull() ?: return@awaitCondition false
                                     gap.fromSequence == gap.throughSequence && progress.committedThrough > 0
                                 }
                                 withMain {
                                     awaitCondition {
-                                        val main = client.workers("practice").sessions.singleOrNull { it.workerId == "main" }
-                                        main?.progress?.lag == 0L && status(internal, "/health/ready") == 200
+                                        replayProgress("main")?.lag == 0L && status(internal, "/health/ready") == 200
                                     }
                                 }
                                 if (missing != null) assertEquals(SourceStatus.UNAVAILABLE, client.submissionFiles("practice", missing).status)
@@ -420,6 +424,13 @@ class ApiProcessTest {
                                 if (attempt == 0 && resume != null) assertEquals(resume, active.id)
                                 if (attempt == 1) assertTrue(active.id > replay.generationId)
                                 replay = Replay(client.commentary("practice", includeRetracted = true), broadcast.replayedMessages(), active.id)
+                            }
+                            val remaining = client.workers("practice").sessions
+                            check(remaining.isEmpty()) {
+                                remaining.joinToString("\n") {
+                                    val log = directory.resolve("${it.workerId}.log")
+                                    "Session ${it.sessionId} still owned by ${it.workerId}: ${log.readText()}"
+                                }
                             }
                         }
                     }
