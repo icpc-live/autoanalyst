@@ -87,6 +87,8 @@ The first runnable target is a local replay driving real standings (M2). M3 make
 - [x] **M5.4** Use the same panels for standalone pages and [FlexLayout workspaces](autoanalyst-api-design.md#icat-workspaces). Start with the classic 2×2 filters. Add presets, independent pause, sorting, resizing, named layouts and reset. Preserve reading position and drafts across navigation.
 - [x] **M5.5** Run Playwright against packaged processes and a disposable PostgreSQL database. Port the [PR #68 scenario](https://github.com/icpc-live/autoanalyst/blob/7753fa6bfd858347cfae1ab0eec5e70361635983/tests/e2e/test_contest.py) to observable v3 behavior.
 
+The [iCAT comparison](icat/README.md) shows the M5 analyst workflows in both versions using the reference contest, a matching file edit and the same analyst note.
+
 ### Delivery order for M5
 
 M5.3 separates read-only views, note editing and seeded activity.

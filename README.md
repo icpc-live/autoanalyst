@@ -17,6 +17,8 @@ The AutoAnalyst API ingests a contest through live-v3, stores its history in Pos
 
 ## iCAT
 
+Compare [legacy and v3 screenshots](docs/icat/README.md) of the workspace, scoreboard, problem and team pages on the same contest.
+
 Run `./gradlew :icat:build`. Set `icatDirectory` in `api.yaml` to the absolute path of `icat/build/dist` (or a copy containing only these public files). Open `http://127.0.0.1:8100/icat/contests/practice/status` with the configured contest ID. Leave the setting out to run the API alone.
 
 Use `/icat/contests/practice/` for the live workspace. Choose a preset, drag tabs or splitters to arrange panels, and save a named layout in this browser. Pause affects only the selected panel. Pins, reading positions and unfinished notes stay in the tab. The analyst name is a display label. Open a commentary revision link to review history or edit, withdraw and restore a human message. New notes and corrections go to broadcast immediately.
