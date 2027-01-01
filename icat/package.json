@@ -1,0 +1,44 @@
+{
+  "name": "icat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "install-browser": "playwright install chromium --only-shell",
+    "browser": "playwright test",
+    "format": "prettier --write src e2e *.ts eslint.config.js",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "lint": "tsc --noEmit && eslint src e2e && prettier --check src e2e *.ts eslint.config.js",
+    "generate": "openapi-typescript ../api/build/openapi.json -o src/generated.d.ts"
+  },
+  "dependencies": {
+    "@mantine/core": "8.3.14",
+    "@mantine/hooks": "8.3.14",
+    "@tanstack/react-query": "5.90.20",
+    "echarts": "6.0.0",
+    "flexlayout-react": "0.8.17",
+    "lucide-react": "0.562.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-router-dom": "7.13.0",
+    "zustand": "5.0.10"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.2",
+    "@playwright/test": "1.58.2",
+    "@testing-library/react": "16.3.2",
+    "@types/node": "22.19.7",
+    "@types/react": "19.2.10",
+    "@types/react-dom": "19.2.3",
+    "eslint": "9.39.2",
+    "eslint-plugin-react-hooks": "5.2.0",
+    "jsdom": "27.4.0",
+    "openapi-typescript": "7.10.1",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.54.0",
+    "vite": "7.3.1",
+    "vitest": "4.0.18"
+  }
+}

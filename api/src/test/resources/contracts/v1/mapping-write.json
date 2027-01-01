@@ -1,0 +1,8 @@
+{
+  "teamId": "2",
+  "path": "A.cpp",
+  "action": "IGNORE",
+  "author": "Ada",
+  "fromMs": 300000,
+  "untilMs": 400000
+}

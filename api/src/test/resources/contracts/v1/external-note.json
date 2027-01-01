@@ -1,0 +1,16 @@
+{
+  "type": "commentary",
+  "id": "9",
+  "token": "example-token",
+  "data": {
+    "id": "9",
+    "time": "2024-04-18T10:07:15Z",
+    "contest_time": "00:07:15.000",
+    "source_id": null,
+    "message": "Watch {team:2} on {problem:bridges}",
+    "team_ids": ["2"],
+    "problem_ids": ["bridges"],
+    "submission_ids": ["102"],
+    "tags": ["human", "importance-analystmessage"]
+  }
+}

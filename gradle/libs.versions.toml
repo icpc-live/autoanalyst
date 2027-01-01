@@ -1,0 +1,57 @@
+[versions]
+kotlin = "2.5.0"
+live = "4db3b0c158"
+liveRevision = "4db3b0c158615927499b23172a3906bbbe507d16"
+junit = "6.1.3"
+ktor = "3.6.3"
+hoplite = "3.0.11"
+snakeyaml = "2.7"
+logback = "1.6.10"
+jdbi = "3.56.0"
+hikari = "7.1.0"
+postgresql = "42.7.15"
+flyway = "13.15.0"
+zonky = "2.2.3"
+postgres-binaries = "18.7.0"
+serialization = "1.13.0"
+swagger-ui = "5.36.0"
+ktlint = "1.8.0"
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+
+[libraries]
+coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version = "1.11.0" }
+slf4j = { module = "org.slf4j:slf4j-api", version = "2.0.20" }
+live-core = { module = "com.github.icpc.live-v3:org.icpclive.cds.core", version.ref = "live" }
+live-clics = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics", version.ref = "live" }
+live-events = { module = "com.github.icpc.live-v3:org.icpclive.cds.clics-api", version.ref = "live" }
+live-ktor = { module = "com.github.icpc.live-v3:org.icpclive.cds.ktor", version.ref = "live" }
+live-codeforces = { module = "com.github.icpc.live-v3:org.icpclive.cds.codeforces", version.ref = "live" }
+live-pcms = { module = "com.github.icpc.live-v3:org.icpclive.cds.pcms", version.ref = "live" }
+kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }
+ktor-server-routing-openapi = { module = "io.ktor:ktor-server-routing-openapi", version.ref = "ktor" }
+ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-serialization-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+swagger-ui = { module = "org.webjars:swagger-ui", version.ref = "swagger-ui" }
+ktlint = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }
+hoplite-core = { module = "com.sksamuel.hoplite:hoplite-core", version.ref = "hoplite" }
+hoplite-yaml = { module = "com.sksamuel.hoplite:hoplite-yaml", version.ref = "hoplite" }
+snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+jdbi-core = { module = "org.jdbi:jdbi3-core", version.ref = "jdbi" }
+hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
+flyway-postgres = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
+zonky = { module = "io.zonky.test:embedded-postgres", version.ref = "zonky" }
+postgres-linux = { module = "io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64", version.ref = "postgres-binaries" }
+postgres-mac = { module = "io.zonky.test.postgres:embedded-postgres-binaries-darwin-arm64v8", version.ref = "postgres-binaries" }

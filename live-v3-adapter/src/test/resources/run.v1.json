@@ -1,0 +1,12 @@
+{
+  "type": "run.v1",
+  "id": "s-001",
+  "problemId": "bridges",
+  "teamId": "007",
+  "contestTimeMs": 420123,
+  "languageId": null,
+  "testedTimeMs": null,
+  "isHidden": false,
+  "accountId": null,
+  "result": { "type": "pending", "testedPart": 0.25, "isAfterFirstOk": false }
+}

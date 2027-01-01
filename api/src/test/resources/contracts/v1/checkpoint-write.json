@@ -1,0 +1,7 @@
+{
+  "sessionId": "session-1",
+  "completed": {"fromSequence": 3, "throughSequence": 5},
+  "rules": [
+    {"ruleId": "sample", "results": [{"sequence": 3, "subject": "submission:102"}]}
+  ]
+}

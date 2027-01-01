@@ -1,0 +1,10 @@
+{
+  "message": "Watch {team:2} on {problem:bridges}",
+  "analystMessage": "Watch #t2 on #pA",
+  "contestTimeMs": 435000,
+  "teamIds": ["2"],
+  "problemIds": ["bridges"],
+  "submissionIds": ["102"],
+  "priority": "NORMAL",
+  "tags": ["human"]
+}

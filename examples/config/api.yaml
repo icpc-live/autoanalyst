@@ -1,0 +1,37 @@
+internal:
+  host: 127.0.0.1
+  port: 8100
+external:
+  host: 127.0.0.1
+  port: 8099
+# Optional API override of common.yaml
+# shutdownGracePeriod: 30s
+requiredWorkers: [main]
+# Optional path to the built iCAT directory, relative to this file or absolute.
+# icatDirectory: /opt/autoanalyst/icat
+
+database:
+  host: 127.0.0.1
+  port: 5432
+  name: autoanalyst
+  user: autoanalyst
+  passwordFile: /run/secrets/postgres-password
+
+ingestion:
+  settingsFile: cds/settings.json
+  tuningFiles: []
+
+# Collect ZIP archives advertised by live-v3, independently of worker rules.
+# Restrict /submissions/{id}/files and its subpaths to trusted operators and workers.
+sources:
+  enabled: false
+  concurrency: 4
+  retries: 3
+  allowedOrigins: []
+
+synchronization:
+  initialDataTimeout: 120s
+  inactivityTimeout: 10s
+  consistencyCheckInterval: 60s
+  fullReloadInterval: 5s
+  workerHeartbeatTimeout: 10s

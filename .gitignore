@@ -1,9 +1,7 @@
-/config.yaml
-/katalyze/bin
-/output
-/katalyze/target
-.metadata
-*.class
-*~
-.idea
+.gradle/
+.kotlin/
+build/
+.idea/
 .DS_Store
+icat/node_modules/
+icat/test-results/

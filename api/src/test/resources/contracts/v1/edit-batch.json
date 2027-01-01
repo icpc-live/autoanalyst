@@ -1,0 +1,15 @@
+{
+  "source":"team-backups",
+  "capturedAt":"2024-04-18T10:06:00Z",
+  "edits":[{
+    "teamId":"2",
+    "path":"A.cpp",
+    "languageId":"cpp",
+    "modifiedAt":"2024-04-18T10:05:00Z",
+    "fileSizeBytes":210,
+    "lineCount":12,
+    "linesAdded":6,
+    "linesRemoved":0,
+    "inferredProblemId":"bridges"
+  }]
+}

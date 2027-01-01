@@ -1,0 +1,20 @@
+scoreboard: true
+scoreboardMinInterval: 2s
+rules:
+  - type: ProblemFirstSolved
+    version: v1
+  - type: RankingChange
+    version: v1
+    settings: {breakingPrioRanks: 5, normalPrioRanks: 10}
+  - type: RankPredictor
+    version: v1
+    settings: {rankThreshold: 10, freezeRankThreshold: 25}
+  - type: ContestStatusTransitions
+    version: v1
+  - type: AllProblemsSolved
+    version: v1
+  - type: AllTeamsSolvedOneProblem
+    version: v1
+  - type: RejectedSubmissions
+    version: v1
+    settings: {normalRankThreshold: 10}

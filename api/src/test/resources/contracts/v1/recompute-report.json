@@ -1,0 +1,24 @@
+{
+  "jobId": "review-fixes-01",
+  "generationId": 1,
+  "throughSequence": 5,
+  "dryRun": true,
+  "evaluated": 1,
+  "changes": [{
+    "ruleId": "SmallFixAfterAccepted",
+    "logicalKey": "submission:103",
+    "action": "CREATE",
+    "proposed": {
+      "message": "{team:1} fixed their solution for problem {problem:bridges} with a very short change",
+      "analystMessage": "#t1 fixed their solution for problem #pA with a very short change",
+      "contestTimeMs": 725000,
+      "teamIds": ["1"],
+      "problemIds": ["bridges"],
+      "submissionIds": ["103"],
+      "priority": "NORMAL",
+      "tags": ["small-fix"]
+    }
+  }],
+  "conflicts": [],
+  "deferred": []
+}

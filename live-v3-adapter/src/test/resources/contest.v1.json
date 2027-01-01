@@ -1,0 +1,26 @@
+{
+  "type": "contest.v1",
+  "name": "Practice",
+  "phase": { "type": "running", "startedAt": "2024-04-18T10:00:00.123Z", "frozenAt": null, "isFake": false },
+  "scoring": "ICPC",
+  "durationMs": 18000000,
+  "freezeTimeMs": null,
+  "problems": [{
+    "id": "bridges", "label": "A", "name": "Bridges", "ordinal": 0,
+    "minScore": null, "maxScore": null, "color": null, "scoreMerge": null,
+    "isHidden": false, "weight": 1, "firstToSolve": { "type": "auto" }
+  }],
+  "teams": [{
+    "id": "007", "name": "Team Seven", "displayName": "Seven", "groupIds": [],
+    "hashTag": null, "isHidden": false, "isOutOfContest": false, "organizationId": null, "color": null
+  }],
+  "groups": [],
+  "organizations": [],
+  "languages": [],
+  "penaltyRounding": "EACH_SUBMISSION_DOWN_TO_MINUTE",
+  "penaltyPerWrongAttemptMs": 1200000,
+  "showTeamsWithoutSubmissions": true,
+  "mainScoreboardGroupId": null,
+  "emulationSpeed": 1.0,
+  "supportsFinalization": false
+}

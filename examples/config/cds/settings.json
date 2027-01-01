@@ -1,0 +1,12 @@
+{
+  "type": "clics",
+  "feeds": [
+    {
+      "source": "contest.ndjson",
+      "eventFeedPath": "",
+      "eventFeedName": "",
+      "contestId": "practice",
+      "feedVersion": "2023_06"
+    }
+  ]
+}

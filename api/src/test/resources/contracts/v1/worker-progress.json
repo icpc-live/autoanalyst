@@ -1,0 +1,7 @@
+{
+  "generationId": 1,
+  "headSequence": 5,
+  "committedThrough": 0,
+  "lag": 5,
+  "incomplete": [{"fromSequence": 1, "throughSequence": 2}]
+}
